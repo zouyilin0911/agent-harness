@@ -55,6 +55,11 @@
 - **正解**：harness 二进制其实已经用 `config.ParseEnvFile` **只解析不执行**（正确）；要改的是这些辅助脚本——别 `source`，改用只读单个 key 的方式（或直接交给 harness 的 dotenv 解析）。
 - **额外建议**：把密钥从 `~/.zsh_profile` 挪到 `~/.config/ai-agent/env`（权限 600），profile 里不再放明文；两个 token 建议轮换。
 
+### [ ] 10. 调用日志：tool 调用与 llm 调用单独记录
+- 现在 tool/llm 调用只以事件形式进 `events.jsonl`（机器事实），没有一份**人读的调用日志**。
+- 目标：单独 `var/logs/calls.log`（或 `calls.jsonl`），每次记录一行/一条：`llm.request/response`（模型名、消息数、token、耗时）与 `tool.call/result`（工具名、参数、是否截断、退出码）。
+- 与 #2 联动：交互模式下用彩色在终端实时展示这两类调用（工具=青色、LLM=蓝）。
+
 ---
 
 ## P1（A 档剩余）
