@@ -37,6 +37,7 @@ func run() int {
 		dataDir       string
 		skillsDir     string
 		configPath    string
+		envFile       string
 		modelOverride string
 		learn         bool
 		maxSteps      int
@@ -49,6 +50,7 @@ func run() int {
 	flag.StringVar(&dataDir, "data-dir", "var", "runtime data directory")
 	flag.StringVar(&skillsDir, "skills-dir", "skills", "learned tools directory")
 	flag.StringVar(&configPath, "config", "", "path to config.json")
+	flag.StringVar(&envFile, "env-file", "", "extra dotenv file to read the API key from")
 	flag.StringVar(&modelOverride, "model", "", "override the configured model")
 	flag.BoolVar(&learn, "learn", false, "enable the create_tool builtin")
 	flag.IntVar(&maxSteps, "max-steps", 12, "maximum agent steps")
@@ -120,7 +122,7 @@ func run() int {
 
 	runID := newRunID()
 	logCtx := logx.With(context.Background(), "run_id", runID, "agent_id", "main")
-	apiKey, keySource := cfg.ResolveAPIKey()
+	apiKey, keySource := cfg.ResolveAPIKeyWithFiles(envFileCandidates(envFile)...)
 	logx.Infof(logCtx, "config: base_url=%s model=%s key_source=%s", cfg.LLM.BaseURL, cfg.LLM.Model, keySource)
 
 	eventSink, err := event.NewRunJSONLSink(resolvedDataDir, runID)
@@ -292,3 +294,23 @@ func (s *verboseSink) Emit(ev schema.Event) error {
 }
 
 func (*verboseSink) Close() error { return nil }
+
+// envFileCandidates 返回 API key 的 dotenv 候选：
+// 显式 -env-file 优先，其次 ~/.config/ai-agent/env、~/.zsh_profile、~/.profile。
+// 这样在新开的 WSL 窗口里直接跑（非登录 shell）也能拿到 key。
+func envFileCandidates(explicit string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	add(explicit)
+	for _, p := range config.DefaultEnvFiles() {
+		add(p)
+	}
+	return out
+}

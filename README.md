@@ -43,6 +43,14 @@ make build test
 
 配置优先级：**命令行 flag > 环境变量 > 配置文件 > 默认值**。
 
+API key 的解析顺序是**三级兜底**，所以新开一个 WSL 窗口直接跑就行，不需要每次 `source`：
+
+1. `config.local.json` 里的 `api_key`（最确定）
+2. 进程环境变量（`api_key_env` 指向的变量，比如 `TOKEN_HUB_APIKEY`）
+3. dotenv 兜底：按顺序解析 `~/.config/ai-agent/env` → `~/.zsh_profile` → `~/.profile`（**只解析 `export KEY=VALUE` 行，不执行任何 shell 代码**），也可用 `-env-file` 指定
+
+启动日志会告诉你实际用了哪一级：`key_source=config` / `env` / `envfile:/home/you/.zsh_profile` / `none`。
+
 ### 方式一：配置文件（推荐，不用每次 source 环境）
 
 ```bash
@@ -51,7 +59,6 @@ go run ./cmd/harness -task "read main.go, fix the failing test, then run go test
 ```
 
 `config.local.json` 找不到时会回退 `config.json`，再回退内置默认。示例：
-
 ```json
 {
   "llm": {
