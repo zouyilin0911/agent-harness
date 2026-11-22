@@ -1,0 +1,24 @@
+# ---- 运行时数据（机器产生，可整体删除，绝不提交）----
+var/
+
+# ---- 本地部署密钥（弱密钥仅本机用，不入库）----
+deploy/langfuse/.env
+
+# ---- 调试产物（临时脚本、LLM 原文轨迹，随时可删）----
+tmp/
+
+# ---- 上游源码副本（175MB+，用 bash scripts/clone-refs.sh 复现）----
+references/
+
+# ---- Go 构建产物 ----
+*.exe
+*.test
+*.out
+/ai_agent
+/harness
+
+# ---- 编辑器 / 系统 ----
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

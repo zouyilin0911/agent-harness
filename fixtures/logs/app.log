@@ -1,0 +1,17 @@
+2026-11-22T10:00:01.101Z INFO  boot: reading config from /etc/app/config.yaml
+2026-11-22T10:00:01.104Z INFO  config: loaded 12 keys, env=prod
+2026-11-22T10:00:01.110Z INFO  metrics: exporter=prometheus addr=:9091
+2026-11-22T10:00:01.115Z INFO  tracing: otlp endpoint=http://collector:4318
+2026-11-22T10:00:01.120Z INFO  cache: redis pool size=20
+2026-11-22T10:00:01.125Z WARN  cache: redis ping took 812ms (slow)
+2026-11-22T10:00:01.210Z INFO  db: initializing postgres pool
+2026-11-22T10:00:01.215Z INFO  db: dsn=postgres://app@postgres:5432/app?sslmode=disable
+2026-11-22T10:00:03.218Z ERROR db: failed to connect: dial tcp 10.0.3.17:5432: connect: connection refused
+2026-11-22T10:00:03.219Z ERROR db: retry 1/3 in 200ms
+2026-11-22T10:00:03.421Z ERROR db: failed to connect: dial tcp 10.0.3.17:5432: connect: connection refused
+2026-11-22T10:00:03.422Z ERROR db: retry 2/3 in 400ms
+2026-11-22T10:00:03.823Z ERROR db: failed to connect: dial tcp 10.0.3.17:5432: connect: connection refused
+2026-11-22T10:00:03.824Z ERROR db: retry 3/3 in 800ms
+2026-11-22T10:00:04.626Z ERROR db: giving up after 3 retries
+2026-11-22T10:00:04.627Z INFO  app: shutting down
+2026-11-22T10:00:04.627Z ERROR app: startup failed: database unavailable
