@@ -6,6 +6,7 @@ package sched
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -18,8 +19,16 @@ import (
 	"github.com/zouyilin0911/ai_agent/internal/schema"
 )
 
-// Runner 是单个任务的执行函数。
-type Runner func(ctx context.Context, t board.Task) (any, error)
+// Runner 是单个任务的执行函数，in 为所有已完成前驱的结果。
+type Runner func(ctx context.Context, t board.Task, in map[board.TaskID]any) (any, error)
+
+// Result 是 worker 回传的单任务结果。
+type Result struct {
+	TaskID   board.TaskID
+	Value    any
+	Error    error
+	duration time.Duration
+}
 
 // Scheduler 是 DAG 调度器。零值 MaxParallel 视为 4。
 type Scheduler struct {
@@ -29,13 +38,6 @@ type Scheduler struct {
 	AgentID     string
 }
 
-type workerResult struct {
-	id       board.TaskID
-	value    any
-	err      error
-	duration time.Duration
-}
-
 type runningTask struct {
 	cancel  context.CancelFunc
 	started time.Time
@@ -43,16 +45,22 @@ type runningTask struct {
 }
 
 // Run 执行任务板直到所有任务 Settled、出错或 ctx 取消。
-func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx context.Context, t board.Task) (any, error)) error {
+// 返回已成功完成任务的 value 映射。
+func (s *Scheduler) Run(ctx context.Context, b *board.Board, run Runner) (map[board.TaskID]any, error) {
 	if b == nil {
-		return errors.New("scheduler: board is required")
+		return nil, errors.New("scheduler: board is required")
 	}
 	if run == nil {
-		return errors.New("scheduler: runner is required")
+		return nil, errors.New("scheduler: runner is required")
 	}
 	if err := b.Validate(); err != nil {
-		return fmt.Errorf("scheduler: %w", err)
+		return nil, fmt.Errorf("scheduler: %w", err)
 	}
+	predecessors, err := loadPredecessors(b)
+	if err != nil {
+		return nil, err
+	}
+	completed := make(map[board.TaskID]any)
 	start := time.Now()
 	maxParallel := s.MaxParallel
 	if maxParallel <= 0 {
@@ -120,7 +128,7 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 		}
 	}
 	active := make(map[board.TaskID]*runningTask)
-	results := make(chan workerResult, maxParallel)
+	results := make(chan Result, maxParallel)
 	b.OnCancel = func(id board.TaskID) {
 		if info, ok := active[id]; ok {
 			info.cancel()
@@ -148,7 +156,7 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 
 	emitReady(b.ReadySet())
 	if ctx.Err() != nil {
-		return fmt.Errorf("scheduler: context canceled: %w", ctx.Err())
+		return completed, fmt.Errorf("scheduler: context canceled: %w", ctx.Err())
 	}
 
 	dispatch := func() {
@@ -166,6 +174,12 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 				if !ok || conflicts(task.WriteScope, occupied) {
 					continue
 				}
+				input := make(map[board.TaskID]any)
+				for _, from := range predecessors[id] {
+					if value, ok := completed[from]; ok {
+						input[from] = value
+					}
+				}
 				if err := b.Start(id); err != nil {
 					continue
 				}
@@ -180,11 +194,11 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 				occupied = append(occupied, task.WriteScope...)
 				started++
 				emitTask(schema.KindTaskStarted, startedTask, 0, nil)
-				go func(t board.Task, runCtx context.Context) {
+				go func(t board.Task, input map[board.TaskID]any, runCtx context.Context) {
 					begin := time.Now()
-					value, err := run(runCtx, t)
-					results <- workerResult{id: t.ID, value: value, err: err, duration: time.Since(begin)}
-				}(startedTask, childCtx)
+					value, err := run(runCtx, t, input)
+					results <- Result{TaskID: t.ID, Value: value, Error: err, duration: time.Since(begin)}
+				}(startedTask, input, childCtx)
 				if len(active) >= maxParallel {
 					break
 				}
@@ -198,31 +212,31 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 	dispatch()
 	for {
 		if ctx.Err() != nil {
-			return handleCancel()
+			return completed, handleCancel()
 		}
 		if b.Settled() {
 			emit(schema.KindBoardSettled, map[string]any{
 				"tasks":       len(b.Tasks()),
 				"duration_ms": time.Since(start).Milliseconds(),
 			})
-			return nil
+			return completed, nil
 		}
 		if len(active) == 0 {
-			return errors.New("board did not settle")
+			return completed, errors.New("board did not settle")
 		}
 
 		select {
 		case <-ctx.Done():
-			return handleCancel()
+			return completed, handleCancel()
 		case res := <-results:
-			info, ok := active[res.id]
+			info, ok := active[res.TaskID]
 			if !ok {
 				continue
 			}
-			delete(active, res.id)
+			delete(active, res.TaskID)
 			info.cancel()
 
-			task, ok := b.Task(res.id)
+			task, ok := b.Task(res.TaskID)
 			if !ok {
 				continue
 			}
@@ -231,28 +245,56 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 				continue
 			}
 
-			if res.err != nil {
+			if res.Error != nil {
 				if ctx.Err() != nil {
-					b.Cancel(res.id)
-					cancelled, _ := b.Task(res.id)
+					b.Cancel(res.TaskID)
+					cancelled, _ := b.Task(res.TaskID)
 					emitTask(schema.KindTaskCancelled, cancelled, res.duration, nil)
 					continue
 				}
 				before := beforeStatus()
-				newReady := b.Fail(res.id)
-				failed, _ := b.Task(res.id)
-				emitTask(schema.KindTaskFailed, failed, res.duration, res.err)
+				newReady := b.Fail(res.TaskID)
+				failed, _ := b.Task(res.TaskID)
+				emitTask(schema.KindTaskFailed, failed, res.duration, res.Error)
 				emitBlocked(before)
 				emitReady(newReady)
 			} else {
-				newReady := b.Complete(res.id)
-				finished, _ := b.Task(res.id)
+				completed[res.TaskID] = res.Value
+				newReady := b.Complete(res.TaskID)
+				finished, _ := b.Task(res.TaskID)
 				emitTask(schema.KindTaskFinished, finished, res.duration, nil)
 				emitReady(newReady)
 			}
 			dispatch()
 		}
 	}
+}
+
+// loadPredecessors 从 Board.Snapshot 的 edges 中还原前驱关系，避免改动 board 包。
+func loadPredecessors(b *board.Board) (map[board.TaskID][]board.TaskID, error) {
+	data, err := b.Snapshot()
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: snapshot board failed: %w", err)
+	}
+	var payload struct {
+		Edges []struct {
+			From board.TaskID `json:"from"`
+			To   board.TaskID `json:"to"`
+		} `json:"edges"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil, fmt.Errorf("scheduler: parse board snapshot failed: %w", err)
+	}
+	predecessors := make(map[board.TaskID][]board.TaskID)
+	for _, edge := range payload.Edges {
+		predecessors[edge.To] = append(predecessors[edge.To], edge.From)
+	}
+	for id := range predecessors {
+		sort.Slice(predecessors[id], func(i, j int) bool {
+			return predecessors[id][i] < predecessors[id][j]
+		})
+	}
+	return predecessors, nil
 }
 
 func activeScopes(active map[board.TaskID]*runningTask) []string {

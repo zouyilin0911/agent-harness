@@ -43,6 +43,7 @@ type Result struct {
 	ToolCalls    []string
 	Usage        schema.Usage
 	FinishReason string
+	Paths        []string // 暂留空，B4 接 artifact
 	Err          error
 }
 
@@ -82,6 +83,13 @@ func Run(ctx context.Context, cfg Config, task string) Result {
 	}
 	if cfg.Tools == nil {
 		return fail(errors.New("sub: tools registry is required"))
+	}
+	if _, ok := cfg.Tools.Get(tools.SpawnAgentToolName); ok {
+		return Result{
+			AgentID:      agentID,
+			FinishReason: "config error",
+			Err:          errors.New("sub: child must not expose spawn_agent"),
+		}
 	}
 
 	engine, err := loop.New(loop.Options{

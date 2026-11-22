@@ -187,6 +187,26 @@ func TestParentMemoryContainsOnlySummary(t *testing.T) {
 	}
 }
 
+func TestRejectsSpawnAgentInChildTools(t *testing.T) {
+	reg := testTools(t, t.TempDir())
+	reg.MustRegister(tools.NewSpawnTool(nil))
+	result := Run(context.Background(), Config{
+		RunID:         "run-recursive",
+		ParentAgentID: "parent",
+		Provider:      llm.NewFakeProvider(),
+		Bus:           event.NewBus(),
+		Tools:         reg,
+		MaxSteps:      2,
+		MaxTokens:     1000,
+	}, "try to recurse")
+	if result.Err == nil || !strings.Contains(result.Err.Error(), "must not expose spawn_agent") {
+		t.Fatalf("Err = %v, want recursive guard error", result.Err)
+	}
+	if result.FinishReason != "config error" {
+		t.Fatalf("FinishReason = %q, want config error", result.FinishReason)
+	}
+}
+
 func TestRunTruncatesSummary(t *testing.T) {
 	summary := strings.Repeat("x", 2500)
 	provider := llm.NewFakeProvider(llm.Response{Message: schema.Message{

@@ -42,6 +42,7 @@ func run() int {
 		modelOverride string
 		learn         bool
 		dagDemo       bool
+		dag           bool
 		maxParallel   int
 		maxSteps      int
 		maxTokens     int
@@ -57,6 +58,7 @@ func run() int {
 	flag.StringVar(&modelOverride, "model", "", "override the configured model")
 	flag.BoolVar(&learn, "learn", false, "enable the create_tool builtin")
 	flag.BoolVar(&dagDemo, "dag-demo", false, "run the DAG scheduler demo")
+	flag.BoolVar(&dag, "dag", false, "run the planner + scheduler + sub-agent pipeline")
 	flag.IntVar(&maxParallel, "max-parallel", 4, "maximum parallel DAG tasks")
 	flag.IntVar(&maxSteps, "max-steps", 12, "maximum agent steps")
 	flag.IntVar(&maxTokens, "max-tokens", 200000, "maximum cumulative tokens")
@@ -201,6 +203,17 @@ func run() int {
 			return 1
 		}
 		logx.Infof(logCtx, "create_tool enabled: skills_dir=%s", resolvedSkillsDir)
+	}
+
+	if dag {
+		summary, err := runDAGMode(ctx, bus, runID, task, model, resolvedWorkDir, provider, registry, maxSteps, maxTokens, fake, logCtx)
+		if err != nil {
+			logx.Errorf(logCtx, "dag run failed: %v", err)
+			fmt.Fprintf(os.Stderr, "dag run failed: %v\n", err)
+			return 1
+		}
+		fmt.Println(summary)
+		return 0
 	}
 
 	systemPrompt := fmt.Sprintf("you are a minimal ai agent harness running in %s. use the provided tools to complete the task; when finished, call finish with a concise summary. all file paths are relative to the working directory and must not escape it.", resolvedWorkDir)

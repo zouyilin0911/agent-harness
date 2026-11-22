@@ -46,7 +46,7 @@ func runDAGDemo(ctx context.Context, bus *event.Bus, runID string, maxParallel i
 		maxConcurrent int
 	)
 	demoStart := time.Now()
-	runner := func(ctx context.Context, task board.Task) (any, error) {
+	runner := func(ctx context.Context, task board.Task, _ map[board.TaskID]any) (any, error) {
 		mu.Lock()
 		current++
 		if current > maxConcurrent {
@@ -76,7 +76,7 @@ func runDAGDemo(ctx context.Context, bus *event.Bus, runID string, maxParallel i
 		RunID:       runID,
 		AgentID:     "main",
 	}
-	runErr := scheduler.Run(ctx, b, runner)
+	_, runErr := scheduler.Run(ctx, b, runner)
 
 	mu.Lock()
 	sort.Slice(records, func(i, j int) bool {

@@ -16,20 +16,30 @@ type recorder struct {
 	mu      sync.Mutex
 	starts  map[board.TaskID]time.Time
 	ends    map[board.TaskID]time.Time
+	inputs  map[board.TaskID]map[board.TaskID]any
 	order   []board.TaskID
 	current int
 	max     int
 }
 
 func newRecorder() *recorder {
-	return &recorder{starts: make(map[board.TaskID]time.Time), ends: make(map[board.TaskID]time.Time)}
+	return &recorder{
+		starts: make(map[board.TaskID]time.Time),
+		ends:   make(map[board.TaskID]time.Time),
+		inputs: make(map[board.TaskID]map[board.TaskID]any),
+	}
 }
 
 func (r *recorder) runner(durations map[board.TaskID]time.Duration) Runner {
-	return func(ctx context.Context, task board.Task) (any, error) {
+	return func(ctx context.Context, task board.Task, in map[board.TaskID]any) (any, error) {
 		r.mu.Lock()
 		r.starts[task.ID] = time.Now()
 		r.order = append(r.order, task.ID)
+		copied := make(map[board.TaskID]any, len(in))
+		for id, value := range in {
+			copied[id] = value
+		}
+		r.inputs[task.ID] = copied
 		r.current++
 		if r.current > r.max {
 			r.max = r.current
@@ -54,7 +64,10 @@ func (r *recorder) runner(durations map[board.TaskID]time.Duration) Runner {
 		r.ends[task.ID] = time.Now()
 		r.current--
 		r.mu.Unlock()
-		return nil, err
+		if err != nil {
+			return nil, err
+		}
+		return task.ID, nil
 	}
 }
 
@@ -74,6 +87,12 @@ func (r *recorder) maxConcurrent() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.max
+}
+
+func (r *recorder) input(id board.TaskID) map[board.TaskID]any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.inputs[id]
 }
 
 func TestSchedulerRespectsDependenciesAndEvents(t *testing.T) {
@@ -97,13 +116,14 @@ func TestSchedulerRespectsDependenciesAndEvents(t *testing.T) {
 	s := &Scheduler{MaxParallel: 4, Bus: bus, RunID: "run-test", AgentID: "test"}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := s.Run(ctx, b, rec.runner(map[board.TaskID]time.Duration{
+	results, err := s.Run(ctx, b, rec.runner(map[board.TaskID]time.Duration{
 		"A": 20 * time.Millisecond,
 		"B": 30 * time.Millisecond,
 		"C": 10 * time.Millisecond,
 		"D": 10 * time.Millisecond,
 		"E": 10 * time.Millisecond,
-	})); err != nil {
+	}))
+	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if !b.Settled() {
@@ -114,6 +134,15 @@ func TestSchedulerRespectsDependenciesAndEvents(t *testing.T) {
 		if task.Status != board.Completed {
 			t.Fatalf("%s status = %s, want completed", id, task.Status)
 		}
+		if results[id] != id {
+			t.Fatalf("results[%s] = %v, want %v", id, results[id], id)
+		}
+	}
+	if got := rec.input("D"); len(got) != 2 || got["A"] != board.TaskID("A") || got["B"] != board.TaskID("B") {
+		t.Fatalf("D input = %v, want A and B values", got)
+	}
+	if got := rec.input("E"); len(got) != 1 || got["D"] != board.TaskID("D") {
+		t.Fatalf("E input = %v, want D value", got)
 	}
 
 	starts := map[board.TaskID]time.Time{}
@@ -169,7 +198,7 @@ func TestSchedulerMaxParallel(t *testing.T) {
 	s := &Scheduler{MaxParallel: 2, RunID: "run-max"}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := s.Run(ctx, b, rec.runner(nil)); err != nil {
+	if _, err := s.Run(ctx, b, rec.runner(nil)); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if got := rec.maxConcurrent(); got > 2 {
@@ -191,7 +220,7 @@ func TestSchedulerCancelMarksInFlightCancelled(t *testing.T) {
 		}
 	}
 	started := make(chan struct{}, 2)
-	run := func(ctx context.Context, _ board.Task) (any, error) {
+	run := func(ctx context.Context, _ board.Task, _ map[board.TaskID]any) (any, error) {
 		started <- struct{}{}
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -203,7 +232,10 @@ func TestSchedulerCancelMarksInFlightCancelled(t *testing.T) {
 	s.Bus = bus
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
-	go func() { errCh <- s.Run(ctx, b, run) }()
+	go func() {
+		_, err := s.Run(ctx, b, run)
+		errCh <- err
+	}()
 
 	for i := 0; i < 2; i++ {
 		select {
@@ -262,7 +294,7 @@ func TestJoinAnyCancelsLoserContext(t *testing.T) {
 
 	aStarted := make(chan struct{})
 	bStarted := make(chan struct{})
-	run := func(ctx context.Context, task board.Task) (any, error) {
+	run := func(ctx context.Context, task board.Task, _ map[board.TaskID]any) (any, error) {
 		switch task.ID {
 		case "A":
 			close(aStarted)
@@ -289,7 +321,7 @@ func TestJoinAnyCancelsLoserContext(t *testing.T) {
 	s := &Scheduler{MaxParallel: 4, Bus: bus, RunID: "run-joinany"}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := s.Run(ctx, b, run); err != nil {
+	if _, err := s.Run(ctx, b, run); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if task, _ := b.Task("B"); task.Status != board.Cancelled {
@@ -321,7 +353,7 @@ func TestSchedulerSerializesWriteScopeConflicts(t *testing.T) {
 	s := &Scheduler{MaxParallel: 4, RunID: "run-scope"}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := s.Run(ctx, b, rec.runner(map[board.TaskID]time.Duration{
+	if _, err := s.Run(ctx, b, rec.runner(map[board.TaskID]time.Duration{
 		"a": 30 * time.Millisecond,
 		"b": 20 * time.Millisecond,
 	})); err != nil {
