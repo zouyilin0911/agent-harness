@@ -91,6 +91,25 @@ func (r *Registry) Names() []string {
 	return out
 }
 
+// Without 返回排除指定工具名后的新注册表，用于构造子 agent 的受限工具集。
+func (r *Registry) Without(names ...string) *Registry {
+	excluded := make(map[string]bool, len(names))
+	for _, name := range names {
+		excluded[name] = true
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := NewRegistry()
+	for _, name := range r.order {
+		if excluded[name] {
+			continue
+		}
+		out.order = append(out.order, name)
+		out.byName[name] = r.byName[name]
+	}
+	return out
+}
+
 // Specs 返回暴露给 LLM 的工具声明。
 func (r *Registry) Specs() []schema.ToolSpec {
 	r.mu.RLock()

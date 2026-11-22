@@ -22,6 +22,7 @@ import (
 	"github.com/zouyilin0911/ai_agent/internal/sandbox"
 	"github.com/zouyilin0911/ai_agent/internal/schema"
 	"github.com/zouyilin0911/ai_agent/internal/skills"
+	"github.com/zouyilin0911/ai_agent/internal/sub"
 	"github.com/zouyilin0911/ai_agent/internal/tools"
 )
 
@@ -218,6 +219,79 @@ func run() int {
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init engine failed: %v\n", err)
+		return 1
+	}
+
+	spawnTool := tools.NewSpawnTool(func(spawnCtx context.Context, spawnTask, role string, budgetSteps int) (string, error) {
+		remaining := engine.RemainingTokens()
+		childTokens := remaining / 2
+		if childTokens <= 0 {
+			return "", fmt.Errorf("no remaining token budget for sub-agent")
+		}
+		steps := budgetSteps
+		if steps <= 0 {
+			steps = maxSteps / 2
+		}
+		if steps <= 0 {
+			steps = 1
+		}
+		roleName := strings.TrimSpace(role)
+		if roleName == "" {
+			roleName = "generalist"
+		}
+		childID := sub.NextAgentID("main")
+		childPrompt := fmt.Sprintf("you are a sub-agent with role %s running in %s. you have an isolated context; use the provided tools, then call finish with a concise summary. all file paths are relative to the working directory and must not escape it.", roleName, resolvedWorkDir)
+		emitAgentEvent := func(kind schema.EventKind, data map[string]any) {
+			if err := bus.Emit(schema.Event{
+				RunID:   runID,
+				AgentID: "main",
+				Kind:    kind,
+				Data:    schema.MarshalData(data),
+			}); err != nil {
+				logx.Errorf(logCtx, "emit %s failed: %v", kind, err)
+			}
+		}
+		emitAgentEvent(schema.KindAgentSpawned, map[string]any{
+			"child_agent_id": childID,
+			"role":           roleName,
+			"task":           spawnTask,
+			"max_steps":      steps,
+			"max_tokens":     childTokens,
+		})
+		childTools := registry.Without(tools.SpawnAgentToolName)
+		childResult := sub.Run(spawnCtx, sub.Config{
+			RunID:         runID,
+			ParentAgentID: "main",
+			AgentID:       childID,
+			SystemPrompt:  childPrompt,
+			Provider:      provider,
+			Bus:           bus,
+			Tools:         childTools,
+			Temperature:   cfg.LLM.Temperature,
+			MaxSteps:      steps,
+			MaxTokens:     childTokens,
+		}, spawnTask)
+
+		finishedData := map[string]any{
+			"child_agent_id": childID,
+			"steps":          childResult.Steps,
+			"usage":          childResult.Usage,
+			"finish_reason":  childResult.FinishReason,
+		}
+		if childResult.Err != nil {
+			finishedData["error"] = childResult.Err.Error()
+		}
+		emitAgentEvent(schema.KindAgentFinished, finishedData)
+		if childResult.Err != nil {
+			return "", fmt.Errorf("sub-agent %s failed: %w", childID, childResult.Err)
+		}
+		if strings.TrimSpace(childResult.Summary) == "" {
+			return "sub-agent completed without a summary", nil
+		}
+		return childResult.Summary, nil
+	})
+	if err := registry.Register(spawnTool); err != nil {
+		fmt.Fprintf(os.Stderr, "register spawn_agent failed: %v\n", err)
 		return 1
 	}
 

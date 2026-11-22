@@ -82,16 +82,20 @@ const (
 	KindTaskBlocked   EventKind = "task.blocked"
 	KindTaskCancelled EventKind = "task.cancelled"
 	KindBoardSettled  EventKind = "board.settled"
+
+	KindAgentSpawned  EventKind = "agent.spawned"
+	KindAgentFinished EventKind = "agent.finished"
 )
 
 // Event 是审计事实源。Seq 由 event.Bus 统一分配，同一 Run 内从 1 开始连续递增。
 type Event struct {
-	RunID   string          `json:"run_id"`
-	AgentID string          `json:"agent_id"`
-	Seq     int64           `json:"seq"`
-	Kind    EventKind       `json:"kind"`
-	Time    time.Time       `json:"time"`
-	Data    json.RawMessage `json:"data,omitempty"`
+	RunID         string          `json:"run_id"`
+	AgentID       string          `json:"agent_id"`
+	ParentAgentID string          `json:"parent_agent_id,omitempty"`
+	Seq           int64           `json:"seq"`
+	Kind          EventKind       `json:"kind"`
+	Time          time.Time       `json:"time"`
+	Data          json.RawMessage `json:"data,omitempty"`
 }
 
 // MarshalData 把任意值编码为事件 Data；失败时返回降级 JSON，避免 panic。

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zouyilin0911/ai_agent/internal/event"
@@ -21,6 +22,7 @@ import (
 type Options struct {
 	RunID            string
 	AgentID          string
+	ParentAgentID    string
 	Model            string
 	SystemPrompt     string
 	Provider         llm.Provider
@@ -47,6 +49,7 @@ type Result struct {
 type Engine struct {
 	runID            string
 	agentID          string
+	parentAgentID    string
 	model            string
 	systemPrompt     string
 	provider         llm.Provider
@@ -59,6 +62,8 @@ type Engine struct {
 	requestMaxTokens int
 	emitErr          error
 	runCtx           context.Context
+	usageMu          sync.Mutex
+	usage            schema.Usage
 }
 
 // New 创建 Engine 并校验必要依赖。
@@ -90,6 +95,7 @@ func New(opts Options) (*Engine, error) {
 	return &Engine{
 		runID:            opts.RunID,
 		agentID:          opts.AgentID,
+		parentAgentID:    opts.ParentAgentID,
 		model:            opts.Model,
 		systemPrompt:     opts.SystemPrompt,
 		provider:         opts.Provider,
@@ -109,6 +115,9 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 	started := time.Now()
 	defer func() { result.Duration = time.Since(started) }()
 	e.emitErr = nil
+	e.usageMu.Lock()
+	e.usage = schema.Usage{}
+	e.usageMu.Unlock()
 
 	logCtx := logx.With(ctx, "run_id", e.runID, "agent_id", e.agentID)
 	e.runCtx = logCtx
@@ -183,6 +192,7 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 		}
 
 		result.Usage.Add(resp.Usage)
+		e.setUsage(result.Usage)
 		e.emit(schema.KindLLMResponse, map[string]any{
 			"step":        step,
 			"usage":       resp.Usage,
@@ -287,6 +297,30 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 	return e.fail(result, "max steps reached", fmt.Errorf("max steps reached: %d", e.maxSteps))
 }
 
+// Usage 返回当前 run 已累计的 token 用量，供 spawn 子 agent 时计算预算。
+func (e *Engine) Usage() schema.Usage {
+	e.usageMu.Lock()
+	defer e.usageMu.Unlock()
+	return e.usage
+}
+
+// RemainingTokens 返回当前 run 的剩余 token 预算。
+func (e *Engine) RemainingTokens() int {
+	e.usageMu.Lock()
+	defer e.usageMu.Unlock()
+	remaining := e.maxTokens - e.usage.TotalTokens
+	if remaining < 0 {
+		return 0
+	}
+	return remaining
+}
+
+func (e *Engine) setUsage(usage schema.Usage) {
+	e.usageMu.Lock()
+	e.usage = usage
+	e.usageMu.Unlock()
+}
+
 func (e *Engine) emitRunFinished(result *Result) {
 	e.emit(schema.KindRunFinished, map[string]any{
 		"run_id":        e.runID,
@@ -316,10 +350,11 @@ func (e *Engine) emit(kind schema.EventKind, data any) {
 		return
 	}
 	ev := schema.Event{
-		RunID:   e.runID,
-		AgentID: e.agentID,
-		Kind:    kind,
-		Data:    schema.MarshalData(data),
+		RunID:         e.runID,
+		AgentID:       e.agentID,
+		ParentAgentID: e.parentAgentID,
+		Kind:          kind,
+		Data:          schema.MarshalData(data),
 	}
 	if err := e.bus.Emit(ev); err != nil {
 		if e.emitErr == nil {
