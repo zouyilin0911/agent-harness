@@ -95,6 +95,59 @@ func TestRenameFile(t *testing.T) {
 	}
 }
 
+func TestSymlinkEscapeAndWriteProtection(t *testing.T) {
+	root := t.TempDir()
+	reg := NewRegistry()
+	reg.MustRegister(NewBuiltinSet(root, nil)...)
+
+	outsideLink := filepath.Join(root, "passwd-link")
+	if err := os.Symlink("/etc/passwd", outsideLink); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	readTool, _ := reg.Get("read_file")
+	writeTool, _ := reg.Get("write_file")
+	renameTool, _ := reg.Get("rename_file")
+
+	res := readTool.Execute(context.Background(), map[string]any{"path": "passwd-link"})
+	if !res.IsError || !strings.Contains(res.Content, "escapes working directory") {
+		t.Fatalf("read symlink escape = IsError:%v content:%q", res.IsError, res.Content)
+	}
+	if strings.Contains(res.Content, "root:") {
+		t.Fatal("read_file leaked /etc/passwd through symlink")
+	}
+
+	res = writeTool.Execute(context.Background(), map[string]any{"path": "passwd-link", "content": "x"})
+	if !res.IsError {
+		t.Fatal("write_file through symlink should be rejected")
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "inside.txt"), []byte("inside"), 0o644); err != nil {
+		t.Fatalf("write inside.txt: %v", err)
+	}
+	insideLink := filepath.Join(root, "inside-link")
+	if err := os.Symlink("inside.txt", insideLink); err != nil {
+		t.Fatalf("symlink inside: %v", err)
+	}
+	res = readTool.Execute(context.Background(), map[string]any{"path": "inside-link"})
+	if res.IsError || res.Content != "inside" {
+		t.Fatalf("read inside symlink = IsError:%v content:%q", res.IsError, res.Content)
+	}
+	res = writeTool.Execute(context.Background(), map[string]any{"path": "inside-link", "content": "x"})
+	if !res.IsError || !strings.Contains(res.Content, "refusing to write through symlink") {
+		t.Fatalf("write inside symlink = IsError:%v content:%q", res.IsError, res.Content)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "rename-src.txt"), []byte("src"), 0o644); err != nil {
+		t.Fatalf("write rename source: %v", err)
+	}
+	res = renameTool.Execute(context.Background(), map[string]any{
+		"from": "rename-src.txt", "to": "inside-link", "overwrite": true,
+	})
+	if !res.IsError || !strings.Contains(res.Content, "refusing to rename over symlink") {
+		t.Fatalf("rename over symlink = IsError:%v content:%q", res.IsError, res.Content)
+	}
+}
+
 func TestReadWriteWithinRoot(t *testing.T) {
 	root := t.TempDir()
 	reg := NewRegistry()

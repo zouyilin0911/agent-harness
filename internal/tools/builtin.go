@@ -115,6 +115,13 @@ func (t *writeFileTool) Execute(_ context.Context, args map[string]any) Result {
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return Result{Content: fmt.Sprintf("create directory failed: %v", err), IsError: true}
 	}
+	if info, err := os.Lstat(full); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return Result{Content: fmt.Sprintf("refusing to write through symlink %q", path), IsError: true}
+		}
+	} else if !os.IsNotExist(err) {
+		return Result{Content: fmt.Sprintf("stat target failed: %v", err), IsError: true}
+	}
 	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
 		return Result{Content: fmt.Sprintf("write file failed: %v", err), IsError: true}
 	}
@@ -205,12 +212,18 @@ func (t *renameFileTool) Execute(_ context.Context, args map[string]any) Result 
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
 	}
+	toInfo, toStatErr := os.Lstat(toPath)
+	if toStatErr == nil && toInfo.Mode()&os.ModeSymlink != 0 {
+		return Result{Content: fmt.Sprintf("refusing to rename over symlink %q", to), IsError: true}
+	}
 	if !overwrite {
-		if _, err := os.Lstat(toPath); err == nil {
+		if toStatErr == nil {
 			return Result{Content: fmt.Sprintf("target %q already exists", to), IsError: true}
-		} else if !os.IsNotExist(err) {
-			return Result{Content: fmt.Sprintf("stat target failed: %v", err), IsError: true}
+		} else if !os.IsNotExist(toStatErr) {
+			return Result{Content: fmt.Sprintf("stat target failed: %v", toStatErr), IsError: true}
 		}
+	} else if toStatErr != nil && !os.IsNotExist(toStatErr) {
+		return Result{Content: fmt.Sprintf("stat target failed: %v", toStatErr), IsError: true}
 	}
 	if err := os.MkdirAll(filepath.Dir(toPath), 0o755); err != nil {
 		return Result{Content: fmt.Sprintf("create destination directory failed: %v", err), IsError: true}
@@ -284,7 +297,11 @@ func stringArg(args map[string]any, key string) (string, error) {
 	return s, nil
 }
 
-// resolvePath 将路径解析到 root 内，拒绝任何 .. 或绝对路径逃逸。
+// resolvePath 将路径解析到 root 内。
+//
+// 先做词法 Rel 校验挡住 .. 逃逸，再对真实路径做两层 symlink 校验：
+//   - 目标已存在：EvalSymlinks(target) 必须仍在 root 内；
+//   - 目标不存在：找到最近的已存在父目录，EvalSymlinks 后必须仍在 root 内。
 func resolvePath(root, p string) (string, error) {
 	if strings.TrimSpace(p) == "" {
 		return "", fmt.Errorf("path must not be empty")
@@ -293,11 +310,17 @@ func resolvePath(root, p string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve working directory failed: %w", err)
 	}
+	rootReal, err := filepath.EvalSymlinks(rootAbs)
+	if err != nil {
+		return "", fmt.Errorf("resolve working directory symlinks failed: %w", err)
+	}
 	target := p
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(rootAbs, target)
 	}
 	target = filepath.Clean(target)
+
+	// 第一道闸：纯词法检查，先挡住 .. 与绝对路径逃逸。
 	rel, err := filepath.Rel(rootAbs, target)
 	if err != nil {
 		return "", fmt.Errorf("resolve path failed: %w", err)
@@ -305,5 +328,56 @@ func resolvePath(root, p string) (string, error) {
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path %q escapes working directory %s, rejected", p, rootAbs)
 	}
+
+	// 第二道闸：symlink 展开后仍必须在 root 内。
+	_, statErr := os.Lstat(target)
+	switch {
+	case statErr == nil:
+		resolved, err := filepath.EvalSymlinks(target)
+		if err != nil {
+			return "", fmt.Errorf("resolve path %q symlinks failed: %w", target, err)
+		}
+		if !withinRoot(rootReal, resolved) {
+			return "", fmt.Errorf("path %q escapes working directory %s via symlink, rejected", p, rootReal)
+		}
+	case os.IsNotExist(statErr):
+		ancestor, err := evalExistingAncestor(target)
+		if err != nil {
+			return "", err
+		}
+		if !withinRoot(rootReal, ancestor) {
+			return "", fmt.Errorf("path %q escapes working directory %s via symlink, rejected", p, rootReal)
+		}
+	default:
+		return "", fmt.Errorf("stat path %q failed: %w", target, statErr)
+	}
 	return target, nil
+}
+
+func withinRoot(rootReal, path string) bool {
+	rel, err := filepath.Rel(rootReal, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// evalExistingAncestor 从目标的父目录开始向上找最近存在的目录，并返回其真实路径。
+// write_file 的目标可能包含尚未创建的目录，直接用 EvalSymlinks(dir) 会报不存在。
+func evalExistingAncestor(target string) (string, error) {
+	dir := filepath.Dir(target)
+	for {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			return resolved, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", fmt.Errorf("resolve parent directory %q failed: %w", dir, err)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("resolve parent directory %q failed: %w", dir, err)
+		}
+		dir = parent
+	}
 }

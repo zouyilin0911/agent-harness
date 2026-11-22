@@ -34,9 +34,12 @@ type Policy struct {
 const shellCommands = "sh bash zsh dash ksh"
 
 // DefaultPolicy 返回默认策略：常用命令、30s 超时、stdout/stderr 各 8KB。
+//
+// 注意：LocalRunner 只是“减少误操作”的本地进程执行器，不是安全边界。
+// go 与 git 仍然能读文件、执行代码；真正的隔离依赖 B 档 microsandbox/Docker。
 func DefaultPolicy() Policy {
 	return Policy{
-		AllowedCommands:     []string{"go", "ls", "cat", "echo", "git", "grep", "pwd"},
+		AllowedCommands:     []string{"go", "git", "echo", "pwd"},
 		ArgvAllowedCommands: []string{"python3", "node"},
 		Timeout:             30 * time.Second,
 		MaxOutputBytes:      8 * 1024,
@@ -122,6 +125,10 @@ func (r *LocalRunner) Run(ctx context.Context, command string) (Result, error) {
 		return result, err
 	}
 	first := strings.Fields(command)[0]
+	// 首词必须是裸命令名：禁止 ./go、/usr/bin/go 之类通过 base 匹配绕过白名单。
+	if strings.ContainsAny(first, `/\`) || first != filepath.Base(first) {
+		return result, fmt.Errorf("sandbox: command path %q is not allowed; use a bare command name", first)
+	}
 	base := filepath.Base(first)
 	// 字符串入口永不接受 shell：否则 `sh -c "rm -rf x"` 不含元字符，能直接绕过白名单。
 	if isShell(base) {

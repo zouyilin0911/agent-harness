@@ -73,6 +73,32 @@ func TestTimeoutKillsProcessGroup(t *testing.T) {
 	}
 }
 
+func TestCatRemovedFromWhitelist(t *testing.T) {
+	p := DefaultPolicy()
+	p.WorkDir = t.TempDir()
+	r, err := NewLocalRunner(p)
+	if err != nil {
+		t.Fatalf("NewLocalRunner: %v", err)
+	}
+	if _, err := r.Run(context.Background(), "cat /etc/passwd"); err == nil || !strings.Contains(err.Error(), "whitelist") {
+		t.Fatalf("cat should be rejected by whitelist, err = %v", err)
+	}
+}
+
+func TestCommandPathRejected(t *testing.T) {
+	p := DefaultPolicy()
+	p.WorkDir = t.TempDir()
+	r, err := NewLocalRunner(p)
+	if err != nil {
+		t.Fatalf("NewLocalRunner: %v", err)
+	}
+	for _, command := range []string{"./go version", "/usr/bin/go version"} {
+		if _, err := r.Run(context.Background(), command); err == nil || !strings.Contains(err.Error(), "bare command name") {
+			t.Fatalf("%q should be rejected as path, err = %v", command, err)
+		}
+	}
+}
+
 func TestOutputTruncated(t *testing.T) {
 	p := Policy{
 		AllowedCommands: []string{"echo"},
