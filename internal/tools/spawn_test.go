@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +36,19 @@ func TestSpawnToolPropagatesError(t *testing.T) {
 	res := tool.Execute(context.Background(), map[string]any{"task": "fail"})
 	if !res.IsError || res.Content != "child exploded" {
 		t.Fatalf("result = IsError:%v content:%q", res.IsError, res.Content)
+	}
+}
+
+func TestSpawnToolRejectsTooLargeSteps(t *testing.T) {
+	tool := NewSpawnTool(func(context.Context, string, string, int) (string, error) {
+		return "unused", nil
+	})
+	res := tool.Execute(context.Background(), map[string]any{
+		"task":      "x",
+		"max_steps": float64(maxPositiveInt + 1),
+	})
+	if !res.IsError || !strings.Contains(res.Content, "too large") {
+		t.Fatalf("result = IsError:%v content:%q, want too large", res.IsError, res.Content)
 	}
 }
 

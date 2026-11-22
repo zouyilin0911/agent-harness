@@ -205,6 +205,9 @@ func TestRejectsSpawnAgentInChildTools(t *testing.T) {
 	if result.FinishReason != "config error" {
 		t.Fatalf("FinishReason = %q, want config error", result.FinishReason)
 	}
+	if result.Summary == "" {
+		t.Fatal("config error result should include a summary")
+	}
 }
 
 func TestRunTruncatesSummary(t *testing.T) {
@@ -252,7 +255,7 @@ func TestRunMaxStepsBudget(t *testing.T) {
 	if result.Err == nil {
 		t.Fatal("expected max steps error")
 	}
-	if !strings.Contains(result.FinishReason, "max steps") {
+	if result.FinishReason != "max steps" {
 		t.Fatalf("finish reason = %q, want max steps", result.FinishReason)
 	}
 	if result.Steps != 2 {

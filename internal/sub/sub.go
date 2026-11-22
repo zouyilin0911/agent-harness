@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync/atomic"
 
 	"github.com/zouyilin0911/ai_agent/internal/event"
@@ -85,10 +84,12 @@ func Run(ctx context.Context, cfg Config, task string) Result {
 		return fail(errors.New("sub: tools registry is required"))
 	}
 	if _, ok := cfg.Tools.Get(tools.SpawnAgentToolName); ok {
+		err := errors.New("sub: child must not expose spawn_agent")
 		return Result{
 			AgentID:      agentID,
+			Summary:      truncateResultSummary(err.Error()),
 			FinishReason: "config error",
-			Err:          errors.New("sub: child must not expose spawn_agent"),
+			Err:          err,
 		}
 	}
 
@@ -120,7 +121,7 @@ func Run(ctx context.Context, cfg Config, task string) Result {
 	}
 	result.Err = runErr
 	if runErr != nil {
-		result.FinishReason = subFinishReason(runResult, runErr, ctx)
+		result.FinishReason = subFinishReason(runErr)
 		if result.Summary == "" {
 			result.Summary = runErr.Error()
 		}
@@ -129,18 +130,17 @@ func Run(ctx context.Context, cfg Config, task string) Result {
 	return result
 }
 
-func subFinishReason(runResult *loop.Result, err error, ctx context.Context) string {
-	reason := ""
-	if runResult != nil {
-		reason = runResult.FinishReason
-	}
-	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || strings.Contains(reason, "canceled") {
+func subFinishReason(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 		return "canceled"
+	case errors.Is(err, loop.ErrMaxSteps):
+		return "max steps"
+	case errors.Is(err, loop.ErrBudgetExceeded):
+		return "token budget"
+	default:
+		return "failed"
 	}
-	if strings.Contains(reason, "max steps") || strings.Contains(reason, "token budget") {
-		return reason
-	}
-	return "failed"
 }
 
 func truncateResultSummary(summary string) string {

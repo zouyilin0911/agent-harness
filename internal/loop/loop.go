@@ -18,6 +18,12 @@ import (
 	"github.com/zouyilin0911/ai_agent/internal/tools"
 )
 
+// 类型化结束原因，供 sub 等调用方用 errors.Is 判断。
+var (
+	ErrMaxSteps       = errors.New("max steps reached")
+	ErrBudgetExceeded = errors.New("token budget exceeded")
+)
+
 // Options 是 Engine 装配参数。
 type Options struct {
 	RunID            string
@@ -206,7 +212,7 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			return e.fail(result, "memory error", fmt.Errorf("append assistant message failed: %w", err))
 		}
 		if e.maxTokens > 0 && result.Usage.TotalTokens > e.maxTokens {
-			return e.fail(result, "token budget exceeded", fmt.Errorf("token budget exceeded: used %d, limit %d", result.Usage.TotalTokens, e.maxTokens))
+			return e.fail(result, "token budget exceeded", fmt.Errorf("token budget exceeded: used %d, limit %d: %w", result.Usage.TotalTokens, e.maxTokens, ErrBudgetExceeded))
 		}
 
 		if len(assistant.ToolCalls) == 0 {
@@ -294,7 +300,7 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 		}
 	}
 
-	return e.fail(result, "max steps reached", fmt.Errorf("max steps reached: %d", e.maxSteps))
+	return e.fail(result, "max steps reached", fmt.Errorf("max steps reached: %d: %w", e.maxSteps, ErrMaxSteps))
 }
 
 // Usage 返回当前 run 已累计的 token 用量，供 spawn 子 agent 时计算预算。

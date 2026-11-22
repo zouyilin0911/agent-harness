@@ -253,6 +253,16 @@ func (b *Board) isReady(id TaskID) bool {
 	return true
 }
 
+// Predecessors 返回任务的直接前驱，按 ID 排序。
+func (b *Board) Predecessors(id TaskID) []TaskID {
+	ids := make([]TaskID, 0, len(b.in[id]))
+	for from := range b.in[id] {
+		ids = append(ids, from)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
 // Start 将 Pending 任务置为 Running，并递增 Attempt。
 func (b *Board) Start(id TaskID) error {
 	task, ok := b.tasks[id]
@@ -287,8 +297,8 @@ func (b *Board) Complete(id TaskID) []TaskID {
 		if target.Status != Pending {
 			continue
 		}
-		for from := range b.in[to] {
-			if from == id {
+		for from, edgeMode := range b.in[to] {
+			if from == id || edgeMode != JoinAny {
 				continue
 			}
 			other := b.tasks[from]

@@ -80,27 +80,41 @@ func requiredText(args map[string]any, key string) (string, error) {
 	return value, nil
 }
 
+const maxPositiveInt = 1_000_000
+
 func positiveInt(raw any) (int, error) {
 	switch value := raw.(type) {
 	case int:
 		if value <= 0 {
 			return 0, fmt.Errorf("must be greater than 0")
 		}
+		if value > maxPositiveInt {
+			return 0, fmt.Errorf("must be at most %d (too large)", maxPositiveInt)
+		}
 		return value, nil
 	case int64:
 		if value <= 0 {
 			return 0, fmt.Errorf("must be greater than 0")
+		}
+		if value > maxPositiveInt {
+			return 0, fmt.Errorf("must be at most %d (too large)", maxPositiveInt)
 		}
 		return int(value), nil
 	case float64:
 		if math.Trunc(value) != value || value <= 0 {
 			return 0, fmt.Errorf("must be a positive integer")
 		}
+		if value > maxPositiveInt {
+			return 0, fmt.Errorf("must be at most %d (too large)", maxPositiveInt)
+		}
 		return int(value), nil
 	case json.Number:
 		parsed, err := value.Int64()
 		if err != nil || parsed <= 0 {
 			return 0, fmt.Errorf("must be a positive integer")
+		}
+		if parsed > maxPositiveInt {
+			return 0, fmt.Errorf("must be at most %d (too large)", maxPositiveInt)
 		}
 		return int(parsed), nil
 	default:

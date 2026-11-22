@@ -172,6 +172,46 @@ func TestOnCancelPublicCancel(t *testing.T) {
 	}
 }
 
+func TestJoinAnyDoesNotCancelJoinAllPredecessor(t *testing.T) {
+	b := New()
+	mustAdd(t, b, Task{ID: "A"}, Task{ID: "B"}, Task{ID: "C"})
+	mustEdge(t, b, "A", "C", JoinAll)
+	mustEdge(t, b, "B", "C", JoinAny)
+
+	if err := b.Start("A"); err != nil {
+		t.Fatalf("Start A: %v", err)
+	}
+	if err := b.Start("B"); err != nil {
+		t.Fatalf("Start B: %v", err)
+	}
+	b.Complete("B")
+	if a, _ := b.Task("A"); a.Status != Running {
+		t.Fatalf("A status = %s, want running (JoinAll must not be canceled)", a.Status)
+	}
+	if c, _ := b.Task("C"); c.Status != Pending {
+		t.Fatalf("C status = %s, want pending", c.Status)
+	}
+	if got := b.ReadySet(); len(got) != 0 {
+		t.Fatalf("ReadySet = %v, want none", got)
+	}
+	if got, want := b.Complete("A"), []TaskID{"C"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Complete A new ready = %v, want %v", got, want)
+	}
+}
+
+func TestPredecessorsSorted(t *testing.T) {
+	b := New()
+	mustAdd(t, b, Task{ID: "A"}, Task{ID: "B"}, Task{ID: "C"})
+	mustEdge(t, b, "B", "C", JoinAll)
+	mustEdge(t, b, "A", "C", JoinAny)
+	if got, want := b.Predecessors("C"), []TaskID{"A", "B"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Predecessors = %v, want %v", got, want)
+	}
+	if got := b.Predecessors("A"); len(got) != 0 {
+		t.Fatalf("Predecessors(A) = %v, want empty", got)
+	}
+}
+
 func TestAddAndEdgeValidation(t *testing.T) {
 	b := New()
 	if err := b.Add(Task{ID: ""}); err == nil {

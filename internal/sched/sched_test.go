@@ -3,7 +3,10 @@ package sched
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -220,7 +223,10 @@ func TestSchedulerCancelMarksInFlightCancelled(t *testing.T) {
 		}
 	}
 	started := make(chan struct{}, 2)
+	var running atomic.Int32
 	run := func(ctx context.Context, _ board.Task, _ map[board.TaskID]any) (any, error) {
+		running.Add(1)
+		defer running.Add(-1)
 		started <- struct{}{}
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -252,6 +258,13 @@ func TestSchedulerCancelMarksInFlightCancelled(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timeout waiting for scheduler to stop")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for running.Load() != 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := running.Load(); got != 0 {
+		t.Fatalf("workers still running after Run returned: %d", got)
 	}
 
 	for _, id := range []board.TaskID{"A", "B"} {
@@ -338,6 +351,23 @@ func TestJoinAnyCancelsLoserContext(t *testing.T) {
 	}
 	if cancelled != 1 || failed != 0 {
 		t.Fatalf("cancelled=%d failed=%d, want 1/0", cancelled, failed)
+	}
+}
+
+func TestSchedulerReturnsTaskFailureRootCause(t *testing.T) {
+	b := board.New()
+	if err := b.Add(board.Task{ID: "A", Subject: "alpha"}); err != nil {
+		t.Fatalf("Add A: %v", err)
+	}
+	s := &Scheduler{MaxParallel: 1, RunID: "run-fail"}
+	_, err := s.Run(context.Background(), b, func(context.Context, board.Task, map[board.TaskID]any) (any, error) {
+		return nil, errors.New("boom")
+	})
+	if err == nil {
+		t.Fatal("expected failure error")
+	}
+	if !strings.Contains(err.Error(), "boom") || !strings.Contains(err.Error(), "A") {
+		t.Fatalf("error = %q, want boom and task id A", err)
 	}
 }
 
