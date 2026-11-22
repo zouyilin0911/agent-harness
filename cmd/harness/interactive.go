@@ -41,8 +41,11 @@ func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout 
 		case "":
 			continue
 		case "/exit", "/quit":
-			fmt.Fprintln(stdout, "bye")
-			return nil
+			if confirmExit(scanner, stdout) {
+				fmt.Fprintln(stdout, "bye")
+				return nil
+			}
+			continue
 		case "/help":
 			fmt.Fprintln(stdout, interactiveHelp)
 			continue
@@ -58,4 +61,15 @@ func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout 
 		}
 		fmt.Fprintln(stdout, out)
 	}
+}
+
+// confirmExit 询问是否退出会话；输入 y/yes 确认，其它输入（或 EOF）继续。
+// EOF 视为确认，避免管道/重定向场景下卡死。
+func confirmExit(scanner *bufio.Scanner, stdout io.Writer) bool {
+	fmt.Fprint(stdout, "exit session? [y/N] ")
+	if !scanner.Scan() {
+		return true
+	}
+	ans := strings.ToLower(strings.TrimSpace(scanner.Text()))
+	return ans == "y" || ans == "yes"
 }

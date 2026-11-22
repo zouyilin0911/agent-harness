@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# TokenHub 冒烟：普通对话 + 工具调用能力（不打印密钥）
+# TokenHub 冒烟：普通对话 + 工具调用能力（不打印密钥，不 source profile）
 set -uo pipefail
-set +u
-# shellcheck disable=SC1090
-. "$HOME/.zsh_profile" >/dev/null 2>&1
-set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT" || exit 1
+. "$ROOT/scripts/lib-key.sh"
 
-KEY="${TOKEN_HUB_APIKEY:-}"
+KEY="$(read_profile_key TOKEN_HUB_APIKEY)"
 BASE="${TOKEN_HUB_BASE_URL:-https://cn-api.tokenhub.com/v1}"
 MODEL="${1:-deepseek-v4.1-flash}"
 

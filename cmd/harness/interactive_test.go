@@ -42,3 +42,26 @@ func TestRunInteractiveEmptyTurnOutput(t *testing.T) {
 		t.Fatalf("expected (no output):\n%s", out.String())
 	}
 }
+
+func TestRunInteractiveExitConfirm(t *testing.T) {
+	// /exit 后输入 n 不退出；再 /exit 输入 y 退出。
+	in := "one\n/exit\nn\ntwo\n/exit\ny\n"
+	var out strings.Builder
+	var calls []string
+	turn := func(_ context.Context, line string) (string, error) {
+		calls = append(calls, line)
+		return "echo:" + line, nil
+	}
+	if err := runInteractive(context.Background(), turn, strings.NewReader(in), &out, "/w", "m"); err != nil {
+		t.Fatalf("runInteractive: %v", err)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 turns, got %d (%v)", len(calls), calls)
+	}
+	if !strings.Contains(out.String(), "exit session? [y/N]") {
+		t.Fatalf("missing exit confirmation prompt:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "echo:two") {
+		t.Fatalf("second turn should still run after declining exit:\n%s", out.String())
+	}
+}

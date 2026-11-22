@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# 检查 TokenHub 环境变量与端点（所有输出都脱敏）
+# 检查 TokenHub 环境变量与端点（不 source profile，输出脱敏）
 set -uo pipefail
-cd "$(dirname "$0")/.." || exit 1
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT" || exit 1
+. "$ROOT/scripts/lib-key.sh"
 
 echo "=== profile 结构（脱敏）==="
 if [ -f "$HOME/.zsh_profile" ]; then
@@ -11,14 +13,9 @@ else
 fi
 
 echo
-echo "=== source 后变量状态 ==="
-# 注意：~/.zsh_profile 里有引用未定义变量的语句，必须关掉 set -u 再 source，否则会直接退出。
-set +u
-# shellcheck disable=SC1090
-. "$HOME/.zsh_profile" >/dev/null 2>&1 || echo "source failed: $?"
-set -u
-for name in TOKEN_HUB_APIKEY TOKENHUB_API_KEY TOKEN_HUB_BASE_URL; do
-  val="${!name:-}"
+echo "=== 只读 key（脱敏）==="
+for name in TOKEN_HUB_APIKEY HUGGINGFACE_TOKEN TOKEN_HUB_BASE_URL; do
+  val="$(read_profile_key "$name")"
   if [ -n "$val" ]; then
     echo "$name: SET (len=${#val})"
   else
@@ -26,7 +23,7 @@ for name in TOKEN_HUB_APIKEY TOKENHUB_API_KEY TOKEN_HUB_BASE_URL; do
   fi
 done
 
-KEY="${TOKEN_HUB_APIKEY:-${TOKENHUB_API_KEY:-}}"
+KEY="$(read_profile_key TOKEN_HUB_APIKEY)"
 if [ -z "$KEY" ]; then
   echo "RESULT: KEY_MISSING"
   exit 1
