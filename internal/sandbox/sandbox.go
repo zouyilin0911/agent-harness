@@ -37,13 +37,13 @@ func DefaultPolicy() Policy {
 // Validate 校验策略。
 func (p Policy) Validate() error {
 	if len(p.AllowedCommands) == 0 {
-		return errors.New("sandbox: 命令白名单不能为空")
+		return errors.New("sandbox: command whitelist must not be empty")
 	}
 	if p.Timeout <= 0 {
-		return errors.New("sandbox: 超时必须大于 0")
+		return errors.New("sandbox: timeout must be greater than 0")
 	}
 	if p.MaxOutputBytes <= 0 {
-		return errors.New("sandbox: 输出上限必须大于 0")
+		return errors.New("sandbox: output limit must be greater than 0")
 	}
 	return nil
 }
@@ -89,7 +89,7 @@ const forbiddenShellChars = ";&|<>$`(){}\\\n\r"
 
 func validateCommand(command string) error {
 	if i := strings.IndexAny(command, forbiddenShellChars); i >= 0 {
-		return fmt.Errorf("sandbox: 命令包含禁止的 shell 元字符 %q（位置 %d），v0 只支持单条简单命令", command[i], i)
+		return fmt.Errorf("sandbox: command contains forbidden shell metacharacter %q at offset %d; v0 only supports a single simple command", command[i], i)
 	}
 	return nil
 }
@@ -100,7 +100,7 @@ func (r *LocalRunner) Run(ctx context.Context, command string) (Result, error) {
 	command = strings.TrimSpace(command)
 	result := Result{Command: command}
 	if command == "" {
-		return result, errors.New("sandbox: 命令不能为空")
+		return result, errors.New("sandbox: command must not be empty")
 	}
 	if err := validateCommand(command); err != nil {
 		return result, err
@@ -108,7 +108,7 @@ func (r *LocalRunner) Run(ctx context.Context, command string) (Result, error) {
 	first := strings.Fields(command)[0]
 	base := filepath.Base(first)
 	if !r.allowed(base) {
-		return result, fmt.Errorf("sandbox: 命令 %q 不在白名单 %v 中", base, r.policy.AllowedCommands)
+		return result, fmt.Errorf("sandbox: command %q is not in whitelist %v", base, r.policy.AllowedCommands)
 	}
 
 	start := time.Now()
@@ -126,7 +126,7 @@ func (r *LocalRunner) Run(ctx context.Context, command string) (Result, error) {
 	cmd.Stderr = &stderr
 
 	if err := cmd.Start(); err != nil {
-		return result, fmt.Errorf("sandbox: 启动命令失败: %w", err)
+		return result, fmt.Errorf("sandbox: failed to start command: %w", err)
 	}
 
 	done := make(chan error, 1)
@@ -145,12 +145,12 @@ func (r *LocalRunner) Run(ctx context.Context, command string) (Result, error) {
 			result.Duration = time.Since(start)
 			result.Stdout, _ = truncateUTF8(stdout.String(), r.policy.MaxOutputBytes)
 			result.Stderr, _ = truncateUTF8(stderr.String(), r.policy.MaxOutputBytes)
-			return result, fmt.Errorf("sandbox: 命令 %q 执行超时（%s）", command, r.policy.Timeout)
+			return result, fmt.Errorf("sandbox: command %q timed out after %s", command, r.policy.Timeout)
 		}
 		result.Duration = time.Since(start)
 		result.Stdout, _ = truncateUTF8(stdout.String(), r.policy.MaxOutputBytes)
 		result.Stderr, _ = truncateUTF8(stderr.String(), r.policy.MaxOutputBytes)
-		return result, fmt.Errorf("sandbox: 命令 %q 已取消: %w", command, runCtx.Err())
+		return result, fmt.Errorf("sandbox: command %q was canceled: %w", command, runCtx.Err())
 	}
 
 	result.Duration = time.Since(start)
@@ -164,11 +164,11 @@ func (r *LocalRunner) Run(ctx context.Context, command string) (Result, error) {
 		if errors.As(waitErr, &exitErr) {
 			result.ExitCode = exitErr.ExitCode()
 			if runCtx.Err() != nil {
-				return result, fmt.Errorf("sandbox: 命令 %q 执行超时或被取消: %w", command, runCtx.Err())
+				return result, fmt.Errorf("sandbox: command %q timed out or was canceled: %w", command, runCtx.Err())
 			}
 			return result, nil
 		}
-		return result, fmt.Errorf("sandbox: 命令 %q 执行失败: %w", command, waitErr)
+		return result, fmt.Errorf("sandbox: command %q failed: %w", command, waitErr)
 	}
 	return result, nil
 }
@@ -191,5 +191,5 @@ func truncateUTF8(s string, max int) (string, bool) {
 	for cut > 0 && !utf8.ValidString(s[:cut]) {
 		cut--
 	}
-	return s[:cut] + "\n...[输出截断]", true
+	return s[:cut] + "\n...[output truncated]", true
 }

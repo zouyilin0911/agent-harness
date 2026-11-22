@@ -26,7 +26,7 @@ func TestConcurrentWrite(t *testing.T) {
 				"run_id", fmt.Sprintf("run-%d", i),
 				"agent_id", "tester",
 			)
-			Infof(ctx, "并发日志 %d", i)
+			Infof(ctx, "concurrent log %d", i)
 		}(i)
 	}
 	wg.Wait()

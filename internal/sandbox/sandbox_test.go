@@ -40,8 +40,8 @@ func TestRejectNonWhitelisted(t *testing.T) {
 	if err == nil {
 		t.Fatal("rm 不在白名单，应返回 error")
 	}
-	if !strings.Contains(err.Error(), "白名单") {
-		t.Fatalf("错误信息 = %q，应包含 白名单", err.Error())
+	if !strings.Contains(err.Error(), "whitelist") {
+		t.Fatalf("错误信息 = %q，应包含 whitelist", err.Error())
 	}
 }
 
@@ -62,8 +62,8 @@ func TestTimeoutKillsProcessGroup(t *testing.T) {
 	if err == nil {
 		t.Fatal("sleep 5 超时 1s，应返回 error")
 	}
-	if !strings.Contains(err.Error(), "超时") {
-		t.Fatalf("错误信息 = %q，应包含 超时", err.Error())
+	if !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("错误信息 = %q，应包含 timed out", err.Error())
 	}
 	if elapsed > 4*time.Second {
 		t.Fatalf("超时耗时 %s，进程组似乎未被强杀", elapsed)
@@ -88,7 +88,7 @@ func TestOutputTruncated(t *testing.T) {
 	if !res.Truncated {
 		t.Fatal("输出超过 10 字节，Truncated 应为 true")
 	}
-	if !strings.Contains(res.Stdout, "输出截断") {
+	if !strings.Contains(res.Stdout, "output truncated") {
 		t.Fatalf("stdout = %q，应包含截断提示", res.Stdout)
 	}
 }
@@ -114,8 +114,8 @@ func TestRejectShellInjection(t *testing.T) {
 	for _, c := range cases {
 		if _, err := r.Run(context.Background(), c); err == nil {
 			t.Fatalf("命令 %q 应被拒绝（shell 注入），但执行成功了", c)
-		} else if !strings.Contains(err.Error(), "元字符") {
-			t.Fatalf("命令 %q 的错误信息 = %q，应提示元字符", c, err.Error())
+		} else if !strings.Contains(err.Error(), "metacharacter") {
+			t.Fatalf("命令 %q 的错误信息 = %q，应提示 metacharacter", c, err.Error())
 		}
 	}
 

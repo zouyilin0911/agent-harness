@@ -50,7 +50,7 @@ func (b *Bus) Emit(ev schema.Event) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
-		return errors.New("event: 总线已关闭")
+		return errors.New("event: bus is closed")
 	}
 	b.seq++
 	ev.Seq = b.seq
@@ -111,16 +111,16 @@ type JSONLSink struct {
 // NewJSONLSink 打开（必要时创建）指定路径的事件文件。
 func NewJSONLSink(path string) (*JSONLSink, error) {
 	if path == "" {
-		return nil, errors.New("event: JSONL 路径不能为空")
+		return nil, errors.New("event: JSONL path must not be empty")
 	}
 	if dir := filepath.Dir(path); dir != "." && dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, fmt.Errorf("event: 创建审计目录失败: %w", err)
+			return nil, fmt.Errorf("event: create audit directory failed: %w", err)
 		}
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
-		return nil, fmt.Errorf("event: 打开事件文件失败: %w", err)
+		return nil, fmt.Errorf("event: open event file failed: %w", err)
 	}
 	return &JSONLSink{path: path, file: f}, nil
 }
@@ -128,7 +128,7 @@ func NewJSONLSink(path string) (*JSONLSink, error) {
 // NewRunJSONLSink 按 var/runs/<runID>/events.jsonl 约定创建 Sink。
 func NewRunJSONLSink(dataDir, runID string) (*JSONLSink, error) {
 	if runID == "" {
-		return nil, errors.New("event: runID 不能为空")
+		return nil, errors.New("event: runID must not be empty")
 	}
 	return NewJSONLSink(filepath.Join(dataDir, "runs", runID, "events.jsonl"))
 }
@@ -140,15 +140,15 @@ func (s *JSONLSink) Emit(ev schema.Event) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return errors.New("event: JSONL Sink 已关闭")
+		return errors.New("event: JSONL sink is closed")
 	}
 	b, err := json.Marshal(ev)
 	if err != nil {
-		return fmt.Errorf("event: 编码事件失败: %w", err)
+		return fmt.Errorf("event: encode event failed: %w", err)
 	}
 	b = append(b, '\n')
 	if _, err := s.file.Write(b); err != nil {
-		return fmt.Errorf("event: 写入事件失败: %w", err)
+		return fmt.Errorf("event: write event failed: %w", err)
 	}
 	return nil
 }
@@ -212,7 +212,7 @@ func (m *MemorySink) Reset() {
 func Replay(path string) ([]schema.Event, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("event: 打开回放文件失败: %w", err)
+		return nil, fmt.Errorf("event: open replay file failed: %w", err)
 	}
 	defer f.Close()
 
@@ -231,16 +231,16 @@ func Replay(path string) ([]schema.Event, error) {
 		}
 		var ev schema.Event
 		if err := json.Unmarshal(line, &ev); err != nil {
-			return nil, fmt.Errorf("event: 回放第 %d 行解析失败: %w", lineNo, err)
+			return nil, fmt.Errorf("event: replay line %d parse failed: %w", lineNo, err)
 		}
 		if ev.Seq != prev+1 {
-			return nil, fmt.Errorf("event: 回放第 %d 行 Seq=%d，期望 %d（必须连续）", lineNo, ev.Seq, prev+1)
+			return nil, fmt.Errorf("event: replay line %d has Seq=%d, want %d (must be contiguous)", lineNo, ev.Seq, prev+1)
 		}
 		prev = ev.Seq
 		events = append(events, ev)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("event: 读取回放文件失败: %w", err)
+		return nil, fmt.Errorf("event: read replay file failed: %w", err)
 	}
 	return events, nil
 }

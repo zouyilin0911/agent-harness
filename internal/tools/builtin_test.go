@@ -31,7 +31,7 @@ func TestPathEscapeRejected(t *testing.T) {
 			t.Errorf("%s 越界路径应返回 IsError=true", tc.name)
 			continue
 		}
-		if !strings.Contains(res.Content, "工作目录") && !strings.Contains(res.Content, "逃出") {
+		if !strings.Contains(res.Content, "escapes working directory") {
 			t.Errorf("%s 错误信息 = %q，应说明路径逃出工作目录", tc.name, res.Content)
 		}
 	}

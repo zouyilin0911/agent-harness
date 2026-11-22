@@ -24,8 +24,10 @@ import (
 )
 
 const (
-	maxLogBytes = 100 * 1024 * 1024 // 单文件 100MB
-	maxBackups  = 7                 // 保留 7 个历史文件
+	// 单文件 100MB
+	maxLogBytes = 100 * 1024 * 1024
+	// 保留 7 个历史文件
+	maxBackups = 7
 )
 
 type ctxKey struct{}
@@ -120,7 +122,7 @@ func Init(dataDir string, verbose bool) error {
 	}
 	logDir := filepath.Join(dataDir, "logs")
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
-		return fmt.Errorf("logx: 创建日志目录失败: %w", err)
+		return fmt.Errorf("logx: create log directory failed: %w", err)
 	}
 	logFile, err := newRotatingWriter(filepath.Join(logDir, "app.log"), maxLogBytes, maxBackups)
 	if err != nil {
@@ -247,16 +249,16 @@ type rotatingWriter struct {
 
 func newRotatingWriter(path string, maxSize int64, backups int) (*rotatingWriter, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, fmt.Errorf("logx: 创建日志目录失败: %w", err)
+		return nil, fmt.Errorf("logx: create log directory failed: %w", err)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
-		return nil, fmt.Errorf("logx: 打开日志文件失败: %w", err)
+		return nil, fmt.Errorf("logx: open log file failed: %w", err)
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("logx: 读取日志文件状态失败: %w", err)
+		return nil, fmt.Errorf("logx: stat log file failed: %w", err)
 	}
 	return &rotatingWriter{path: path, file: f, size: info.Size(), maxSize: maxSize, backups: backups}, nil
 }
@@ -265,7 +267,7 @@ func (w *rotatingWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
-		return 0, errors.New("logx: 日志写入器已关闭")
+		return 0, errors.New("logx: log writer is closed")
 	}
 	if w.size > 0 && w.size+int64(len(p)) > w.maxSize {
 		if err := w.rotateLocked(); err != nil {
@@ -279,7 +281,7 @@ func (w *rotatingWriter) Write(p []byte) (int, error) {
 
 func (w *rotatingWriter) rotateLocked() error {
 	if err := w.file.Close(); err != nil {
-		return fmt.Errorf("logx: 关闭旧日志失败: %w", err)
+		return fmt.Errorf("logx: close old log file failed: %w", err)
 	}
 	oldest := fmt.Sprintf("%s.%d", w.path, w.backups)
 	_ = os.Remove(oldest)
@@ -287,15 +289,15 @@ func (w *rotatingWriter) rotateLocked() error {
 		src := fmt.Sprintf("%s.%d", w.path, i)
 		dst := fmt.Sprintf("%s.%d", w.path, i+1)
 		if err := os.Rename(src, dst); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("logx: 轮转 %s 失败: %w", src, err)
+			return fmt.Errorf("logx: rotate %s failed: %w", src, err)
 		}
 	}
 	if err := os.Rename(w.path, w.path+".1"); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("logx: 轮转主日志失败: %w", err)
+		return fmt.Errorf("logx: rotate main log file failed: %w", err)
 	}
 	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
-		return fmt.Errorf("logx: 创建新日志失败: %w", err)
+		return fmt.Errorf("logx: create new log file failed: %w", err)
 	}
 	w.file = f
 	w.size = 0

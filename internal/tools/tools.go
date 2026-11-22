@@ -49,16 +49,16 @@ func NewRegistry() *Registry {
 // Register 注册工具；重名返回错误。
 func (r *Registry) Register(t Tool) error {
 	if t == nil {
-		return fmt.Errorf("tools: 不能注册 nil 工具")
+		return fmt.Errorf("tools: cannot register a nil tool")
 	}
 	name := t.Name()
 	if name == "" {
-		return fmt.Errorf("tools: 工具名不能为空")
+		return fmt.Errorf("tools: tool name must not be empty")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.byName[name]; ok {
-		return fmt.Errorf("tools: 工具 %q 已注册", name)
+		return fmt.Errorf("tools: tool %q already registered", name)
 	}
 	r.byName[name] = t
 	r.order = append(r.order, name)
@@ -111,15 +111,15 @@ func (r *Registry) Specs() []schema.ToolSpec {
 func (r *Registry) Execute(ctx context.Context, name string, args map[string]any) (res Result) {
 	t, ok := r.Get(name)
 	if !ok {
-		return Result{Content: fmt.Sprintf("未知工具 %q，可用工具：%v", name, r.Names()), IsError: true}
+		return Result{Content: fmt.Sprintf("unknown tool %q, available tools: %v", name, r.Names()), IsError: true}
 	}
 	defer func() {
 		if rec := recover(); rec != nil {
-			res = Result{Content: fmt.Sprintf("工具 %q panic: %v", name, rec), IsError: true}
+			res = Result{Content: fmt.Sprintf("tool %q panicked: %v", name, rec), IsError: true}
 		}
 	}()
 	if err := ctx.Err(); err != nil {
-		return Result{Content: "工具调用已取消: " + err.Error(), IsError: true}
+		return Result{Content: "tool call canceled: " + err.Error(), IsError: true}
 	}
 	return t.Execute(ctx, args)
 }
