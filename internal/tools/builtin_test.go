@@ -175,3 +175,28 @@ func TestReadWriteWithinRoot(t *testing.T) {
 		t.Fatalf("read_file 结果: IsError=%v Content=%q", res.IsError, res.Content)
 	}
 }
+
+func TestListDirIncludesMetadata(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "hello.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	reg := NewRegistry()
+	reg.MustRegister(NewBuiltinSet(root, nil)...)
+	listTool, _ := reg.Get("list_dir")
+
+	res := listTool.Execute(context.Background(), map[string]any{"path": "."})
+	if res.IsError {
+		t.Fatalf("list_dir: %s", res.Content)
+	}
+	// 每条形如 "name\tsize\tmode"，目录以 / 结尾、size 为 -。
+	if !strings.Contains(res.Content, "hello.txt\t5\t") {
+		t.Fatalf("expected hello.txt with size=5 and mode, got:\n%s", res.Content)
+	}
+	if !strings.Contains(res.Content, "sub/\t-\td") {
+		t.Fatalf("expected sub/ with size=- and mode starting d, got:\n%s", res.Content)
+	}
+}

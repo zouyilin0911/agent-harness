@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/zouyilin0911/ai_agent/internal/sandbox"
@@ -137,7 +138,7 @@ func newListDirTool(root string) Tool { return &listDirTool{root: root} }
 
 func (*listDirTool) Name() string { return "list_dir" }
 func (*listDirTool) Description() string {
-	return "list the direct children of a directory inside the working directory; directories end with /. path defaults to the working directory root."
+	return "list the direct children of a directory inside the working directory, one per line as \"name size mode\"; directories end with /. path defaults to the working directory root."
 }
 func (*listDirTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"directory path relative to the working directory, defaults to ."}}}`)
@@ -165,10 +166,18 @@ func (t *listDirTool) Execute(_ context.Context, args map[string]any) Result {
 	lines := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
+		size := "-"
+		mode := "----------"
+		if info, err := entry.Info(); err == nil {
+			mode = info.Mode().String()
+			if !entry.IsDir() {
+				size = strconv.FormatInt(info.Size(), 10)
+			}
+		}
 		if entry.IsDir() {
 			name += "/"
 		}
-		lines = append(lines, name)
+		lines = append(lines, fmt.Sprintf("%s\t%s\t%s", name, size, mode))
 	}
 	if len(lines) == 0 {
 		return Result{Content: "(empty directory)", Data: map[string]any{"path": full, "count": 0}}
