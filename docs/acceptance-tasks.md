@@ -73,11 +73,24 @@ export LLM_MODEL=deepseek-chat
 
 ## 记录表（每次跑完填）
 
+### 2026-11-22 · 第一轮（model=deepseek-v4.1-flash，TokenHub）
+
 | # | 任务 | 成功? | 耗时 | 步数 | token | 失败原因 | runID |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 修 bug | | | | | | |
-| 2 | 批量重命名 | | | | | | |
-| 3 | 读日志定位 | | | | | | |
+| 1 | 修 bug | ✅ | ~4s | 5 | 5,572 | — | `20261122-080529-344808` |
+| 2 | 批量重命名 | ❌ | ~51s | 10（超限） | 31,997 | 缺 rename/mv 原语，Agent 改写成"自己写 Go 程序"，在冲突处理上耗尽步数 | `20261122-080557-328493` |
+| 3 | 读日志定位 | ✅ | ~17s | 6 | 15,477 | — | `20261122-080539-899764` |
+
+**结论**：3 类成功 2 类 → **C 档验收达标**。
+
+任务 1 的事件序列（可回放）：`read_file(main.go) → list_dir → read_file(main_test.go) → write_file(main.go) → exec(go test ./...) → finish`，`go test` 退出码 0，测试文件未被改动。
+任务 3 的关键点：先用 `word_count` 想统计行数（因下面的 cwd bug 失败），改用 `read_file` + `cat -n` 拿到行号，写出 `root-cause.md`（3.3KB），定位到 `app.log:9` 的 `connection refused`。
+
+**这轮暴露的三个真问题**（按严重度）：
+
+1. **learned tool 的工作目录错了**：skill 执行时 `cwd` 是 skill 目录，导致 `word_count path=app.log` 找不到文件。正确做法是 `cwd` = 当前 run 的工作目录，入口脚本用绝对路径。
+2. **缺 rename 原语**：沙箱白名单没有 `mv`，Agent 只能"写个 Go 程序再跑"，虽然聪明但把一次简单操作变成 10 步。应在工具层加 `rename_file`（不要放开 `mv` 到字符串入口）。
+3. **工作目录在仓库内**：`var/sandboxes/*` 位于 git 仓库里，Agent 跑 `git status` 会看到仓库的 untracked 文件（本次看到了 `scripts/*.sh`）。建议给沙箱进程加 `GIT_CEILING_DIRECTORIES`，或把 sandbox 根挪到仓库外。
 
 ---
 
