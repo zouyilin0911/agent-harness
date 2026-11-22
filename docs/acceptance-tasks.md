@@ -83,6 +83,14 @@ export LLM_MODEL=deepseek-chat
 
 **结论**：3 类成功 2 类 → **C 档验收达标**。
 
+### 2026-11-22 · 第二轮（修完 A1/A2/A3 后复跑，模型配置来自 `config.local.json`）
+
+| # | 任务 | 成功? | 步数 | token | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 批量重命名 | ✅ | 11 | 34,246 | 新增 `rename_file` 后 8 个文件全部改对，内容字节数不变；`config.local.json` 生效（`key_source=config`），无需 source 环境 |
+
+**3/3 通过。** 一个有意思的细节：`ChangeLog.md → changelog.md` 首次失败，模型自己判断出"文件系统大小写不敏感"，改用两步改名（先改成临时名再改目标名），并在总结里写清了原因。
+
 任务 1 的事件序列（可回放）：`read_file(main.go) → list_dir → read_file(main_test.go) → write_file(main.go) → exec(go test ./...) → finish`，`go test` 退出码 0，测试文件未被改动。
 任务 3 的关键点：先用 `word_count` 想统计行数（因下面的 cwd bug 失败），改用 `read_file` + `cat -n` 拿到行号，写出 `root-cause.md`（3.3KB），定位到 `app.log:9` 的 `connection refused`。
 

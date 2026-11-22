@@ -41,24 +41,40 @@ make build test
 
 ## 用真实模型
 
-只支持 **OpenAI Chat Completions 兼容**的端点，两个变量指向谁就用谁：
+配置优先级：**命令行 flag > 环境变量 > 配置文件 > 默认值**。
+
+### 方式一：配置文件（推荐，不用每次 source 环境）
 
 ```bash
-# DeepSeek
+bash scripts/init-config.sh     # 从 config.example.json 生成 config.local.json（含 key，已 gitignore）
+go run ./cmd/harness -task "read main.go, fix the failing test, then run go test"
+```
+
+`config.local.json` 找不到时会回退 `config.json`，再回退内置默认。示例：
+
+```json
+{
+  "llm": {
+    "base_url": "https://cn-api.tokenhub.com/v1",
+    "model": "deepseek-v4.1-flash",
+    "api_key": "",
+    "api_key_env": "TOKEN_HUB_APIKEY",
+    "temperature": 0.2,
+    "timeout_seconds": 120
+  },
+  "harness": { "max_steps": 12, "max_tokens": 200000, "data_dir": "var", "skills_dir": "skills" }
+}
+```
+
+### 方式二：环境变量
+
+```bash
 export LLM_BASE_URL=https://api.deepseek.com/v1
 export LLM_API_KEY=sk-xxx
 export LLM_MODEL=deepseek-chat
-
-# 或本地 vLLM（需 --enable-auto-tool-choice）
-export LLM_BASE_URL=http://127.0.0.1:8000/v1
-export LLM_API_KEY=EMPTY
-export LLM_MODEL=qwen2.5-7b
-
-go run ./cmd/harness -task "read main.go, fix the failing test, then run go test" \
-  -dir var/sandboxes/mytask
 ```
 
-详见 [docs/model-setup.md](docs/model-setup.md)。
+也支持 vLLM（`http://127.0.0.1:8000/v1` + `--enable-auto-tool-choice`），详见 [docs/model-setup.md](docs/model-setup.md)。
 
 ---
 
@@ -67,6 +83,8 @@ go run ./cmd/harness -task "read main.go, fix the failing test, then run go test
 | 参数 | 默认 | 说明 |
 | --- | --- | --- |
 | `-task` | 必填 | 任务描述 |
+| `-config` | 自动 | 配置文件路径（默认探测 `config.local.json` → `config.json`） |
+| `-model` | 配置值 | 覆盖模型名 |
 | `-fake` | false | 用脚本化 provider，离线可跑 |
 | `-dir` | `var/sandboxes/demo` | agent 的工作目录（只允许在这里读写） |
 | `-data-dir` | `var` | 运行时数据根目录（事件、日志） |

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -138,6 +139,7 @@ func (r *LocalRunner) Run(ctx context.Context, command string) (Result, error) {
 	if r.policy.WorkDir != "" {
 		cmd.Dir = r.policy.WorkDir
 	}
+	applyGitEnv(cmd, r.policy.WorkDir)
 	// Setpgid 让命令及其子进程进入独立进程组，超时时可整组杀掉。
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var stdout, stderr bytes.Buffer
@@ -227,6 +229,11 @@ func (r *LocalRunner) RunArgv(ctx context.Context, argv []string, stdin []byte, 
 	} else if r.policy.WorkDir != "" {
 		cmd.Dir = r.policy.WorkDir
 	}
+	effectiveWorkDir := workDir
+	if effectiveWorkDir == "" {
+		effectiveWorkDir = r.policy.WorkDir
+	}
+	applyGitEnv(cmd, effectiveWorkDir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
@@ -277,6 +284,20 @@ func (r *LocalRunner) RunArgv(ctx context.Context, argv []string, stdin []byte, 
 		return result, fmt.Errorf("sandbox: command %q failed: %w", command, waitErr)
 	}
 	return result, nil
+}
+
+// applyGitEnv 阻止 git 向上发现仓库，并禁止交互式凭据提示。
+func applyGitEnv(cmd *exec.Cmd, workDir string) {
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	if workDir == "" {
+		workDir = "."
+	}
+	if abs, err := filepath.Abs(workDir); err == nil {
+		cmd.Env = append(cmd.Env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(abs))
+	}
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 }
 
 func (r *LocalRunner) allowedString(command string) bool {

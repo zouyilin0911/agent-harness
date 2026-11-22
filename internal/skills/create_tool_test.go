@@ -35,7 +35,7 @@ func TestCreateToolSmokeAndReload(t *testing.T) {
 		}
 	}
 
-	loaded, err := LoadDir(root)
+	loaded, err := LoadDir(root, root)
 	if err != nil {
 		t.Fatalf("LoadDir: %v", err)
 	}

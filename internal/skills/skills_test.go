@@ -37,7 +37,8 @@ func writeTool(t *testing.T, root, dirName string, manifest Manifest) {
 }
 
 func TestLoadAndExecuteWordCount(t *testing.T) {
-	loaded, err := LoadDir(repoSkillsDir(t))
+	workDir := t.TempDir()
+	loaded, err := LoadDir(repoSkillsDir(t), workDir)
 	if err != nil {
 		t.Fatalf("LoadDir: %v", err)
 	}
@@ -52,11 +53,11 @@ func TestLoadAndExecuteWordCount(t *testing.T) {
 		t.Fatalf("word_count not loaded, got %d tools", len(loaded))
 	}
 
-	path := filepath.Join(t.TempDir(), "sample.txt")
+	path := filepath.Join(workDir, "sample.txt")
 	if err := os.WriteFile(path, []byte("hello world\nsecond line\n"), 0o644); err != nil {
 		t.Fatalf("write sample: %v", err)
 	}
-	result := wordCount.Execute(context.Background(), map[string]any{"path": path})
+	result := wordCount.Execute(context.Background(), map[string]any{"path": "sample.txt"})
 	if result.IsError {
 		t.Fatalf("word_count failed: %s", result.Content)
 	}
@@ -79,7 +80,7 @@ func TestDraftIsNotLoaded(t *testing.T) {
 		Entry:          []string{"python3", "main.py"},
 		TimeoutSeconds: 20,
 	})
-	loaded, err := LoadDir(root)
+	loaded, err := LoadDir(root, t.TempDir())
 	if err != nil {
 		t.Fatalf("LoadDir: %v", err)
 	}
@@ -99,7 +100,7 @@ func TestInvalidNameRejected(t *testing.T) {
 		Entry:          []string{"python3", "main.py"},
 		TimeoutSeconds: 20,
 	})
-	if _, err := LoadDir(root); err == nil || !strings.Contains(err.Error(), "does not match") {
+	if _, err := LoadDir(root, t.TempDir()); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("LoadDir error = %v, want name validation error", err)
 	}
 }
@@ -115,7 +116,7 @@ func TestDangerousEntryRejected(t *testing.T) {
 		Entry:          []string{"python3", "-c", "print(1)"},
 		TimeoutSeconds: 20,
 	})
-	if _, err := LoadDir(root); err == nil || !strings.Contains(err.Error(), "forbidden token") {
+	if _, err := LoadDir(root, t.TempDir()); err == nil || !strings.Contains(err.Error(), "forbidden token") {
 		t.Fatalf("LoadDir error = %v, want forbidden token error", err)
 	}
 }

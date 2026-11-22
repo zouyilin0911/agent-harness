@@ -1,0 +1,16 @@
+{
+  "llm": {
+    "base_url": "https://cn-api.tokenhub.com/v1",
+    "model": "deepseek-v4.1-flash",
+    "api_key": "",
+    "api_key_env": "TOKEN_HUB_APIKEY",
+    "temperature": 0.2,
+    "timeout_seconds": 120
+  },
+  "harness": {
+    "max_steps": 12,
+    "max_tokens": 200000,
+    "data_dir": "var",
+    "skills_dir": "skills"
+  }
+}

@@ -57,12 +57,18 @@ type Manifest struct {
 type Skill struct {
 	Dir      string
 	Manifest Manifest
+	workDir  string
+	entry    []string
 	runner   sandbox.ArgvRunner
 }
 
-// NewSkill 创建 Skill，runner 为 nil 时 Execute 使用默认 LocalRunner。
-func NewSkill(dir string, manifest Manifest, runner sandbox.ArgvRunner) *Skill {
-	return &Skill{Dir: dir, Manifest: manifest, runner: runner}
+// NewSkill 创建 Skill；workDir 是当前 run 的工作目录，runner 为 nil 时使用默认 LocalRunner。
+func NewSkill(dir, workDir string, manifest Manifest, runner sandbox.ArgvRunner) *Skill {
+	entry, err := resolveEntry(dir, manifest.Entry)
+	if err != nil {
+		entry = append([]string(nil), manifest.Entry...)
+	}
+	return &Skill{Dir: dir, Manifest: manifest, workDir: workDir, entry: entry, runner: runner}
 }
 
 // Name 实现 tools.Tool。
@@ -88,7 +94,7 @@ func (s *Skill) Execute(ctx context.Context, args map[string]any) tools.Result {
 		return tools.Result{Content: "skills: no sandbox runner available", IsError: true}
 	}
 	timeout := skillTimeout(s.Manifest)
-	result, err := runner.RunArgv(ctx, s.Manifest.Entry, stdin, s.Dir, timeout)
+	result, err := runner.RunArgv(ctx, s.entry, stdin, s.workDir, timeout)
 	if err != nil {
 		return tools.Result{
 			Content: err.Error(),
@@ -123,12 +129,13 @@ func (s *Skill) Execute(ctx context.Context, args map[string]any) tools.Result {
 }
 
 // LoadDir 扫描 dir/*/tool.json，只加载 validated / trusted；draft 记日志后跳过。
-func LoadDir(dir string) ([]*Skill, error) {
-	return LoadDirWithRunner(dir, nil)
+// workDir 是当前 run 的工作目录，Execute 时会作为子进程 cwd。
+func LoadDir(dir string, workDir string) ([]*Skill, error) {
+	return LoadDirWithRunner(dir, workDir, nil)
 }
 
 // LoadDirWithRunner 同 LoadDir，但允许注入 ArgvRunner（主程序复用同一个沙箱）。
-func LoadDirWithRunner(dir string, runner sandbox.ArgvRunner) ([]*Skill, error) {
+func LoadDirWithRunner(dir string, workDir string, runner sandbox.ArgvRunner) ([]*Skill, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -160,7 +167,17 @@ func LoadDirWithRunner(dir string, runner sandbox.ArgvRunner) ([]*Skill, error) 
 		}
 		switch manifest.Status {
 		case "validated", "trusted":
-			loaded = append(loaded, &Skill{Dir: skillDir, Manifest: manifest, runner: runner})
+			entry, err := resolveEntry(skillDir, manifest.Entry)
+			if err != nil {
+				return nil, fmt.Errorf("skills: resolve entry for %q failed: %w", skillDir, err)
+			}
+			loaded = append(loaded, &Skill{
+				Dir:      skillDir,
+				Manifest: manifest,
+				workDir:  workDir,
+				entry:    entry,
+				runner:   runner,
+			})
 		default:
 			logx.Infof(context.Background(), "skills: skipping tool %q with status %q", manifest.Name, manifest.Status)
 		}
@@ -241,6 +258,25 @@ func resolveWithin(root, relative string) (string, error) {
 		return "", fmt.Errorf("entry path %q escapes skill directory", relative)
 	}
 	return target, nil
+}
+
+// resolveEntry 保持 entry[0] 不变，把 entry[1:] 中真实存在于 skill 目录内的文件解析成绝对路径。
+func resolveEntry(skillDir string, entry []string) ([]string, error) {
+	out := append([]string(nil), entry...)
+	for i := 1; i < len(out); i++ {
+		if out[i] == "" || strings.HasPrefix(out[i], "-") || filepath.IsAbs(out[i]) {
+			continue
+		}
+		candidate, err := resolveWithin(skillDir, out[i])
+		if err != nil {
+			continue
+		}
+		info, err := os.Stat(candidate)
+		if err == nil && !info.IsDir() {
+			out[i] = candidate
+		}
+	}
+	return out, nil
 }
 
 func skillTimeout(manifest Manifest) time.Duration {

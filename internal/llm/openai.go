@@ -28,6 +28,7 @@ type OpenAI struct {
 	BaseURL string
 	APIKey  string
 	Model   string
+	Timeout time.Duration
 	Client  *http.Client
 }
 
@@ -37,6 +38,7 @@ func NewOpenAI(baseURL, apiKey, model string) *OpenAI {
 		BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		APIKey:  strings.TrimSpace(apiKey),
 		Model:   strings.TrimSpace(model),
+		Timeout: requestTimeout,
 		Client:  &http.Client{Timeout: requestTimeout},
 	}
 }
@@ -58,6 +60,13 @@ func NewOpenAIFromEnv() (*OpenAI, error) {
 // Name 实现 Provider。
 func (*OpenAI) Name() string { return "openai" }
 
+func (p *OpenAI) timeout() time.Duration {
+	if p.Timeout > 0 {
+		return p.Timeout
+	}
+	return requestTimeout
+}
+
 // Chat 实现 Provider。仅对 429、5xx 与网络错误重试，最多 2 次，指数退避。
 func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 	if ctx == nil {
@@ -74,7 +83,7 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 		return nil, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, p.timeout())
 	defer cancel()
 
 	url := p.BaseURL + "/chat/completions"
@@ -91,7 +100,7 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 
 		client := p.Client
 		if client == nil {
-			client = &http.Client{Timeout: requestTimeout}
+			client = &http.Client{Timeout: p.timeout()}
 		}
 		resp, err := client.Do(httpReq)
 		if err != nil {

@@ -14,13 +14,14 @@ import (
 
 const maxReadBytes = 1 << 20 // 1 MiB
 
-// NewBuiltinSet 返回内置工具：read_file / write_file / list_dir / exec / finish。
+// NewBuiltinSet 返回内置工具：read_file / write_file / list_dir / rename_file / exec / finish。
 // 文件类工具被限制在 root 内；exec 通过 runner 执行。
 func NewBuiltinSet(root string, runner sandbox.Runner) []Tool {
 	return []Tool{
 		newReadFileTool(root),
 		newWriteFileTool(root),
 		newListDirTool(root),
+		newRenameFileTool(root),
 		newExecTool(runner),
 		newFinishTool(),
 	}
@@ -166,6 +167,61 @@ func (t *listDirTool) Execute(_ context.Context, args map[string]any) Result {
 		return Result{Content: "(empty directory)", Data: map[string]any{"path": full, "count": 0}}
 	}
 	return Result{Content: strings.Join(lines, "\n"), Data: map[string]any{"path": full, "count": len(lines)}}
+}
+
+type renameFileTool struct{ root string }
+
+func newRenameFileTool(root string) Tool { return &renameFileTool{root: root} }
+
+func (*renameFileTool) Name() string { return "rename_file" }
+func (*renameFileTool) Description() string {
+	return "rename or move a file inside the workspace"
+}
+func (*renameFileTool) Parameters() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"from":{"type":"string","description":"source path relative to the working directory"},"to":{"type":"string","description":"destination path relative to the working directory"},"overwrite":{"type":"boolean","description":"overwrite the destination if it already exists, defaults to false"}},"required":["from","to"]}`)
+}
+func (t *renameFileTool) Execute(_ context.Context, args map[string]any) Result {
+	from, err := stringArg(args, "from")
+	if err != nil {
+		return Result{Content: err.Error(), IsError: true}
+	}
+	to, err := stringArg(args, "to")
+	if err != nil {
+		return Result{Content: err.Error(), IsError: true}
+	}
+	overwrite := false
+	if raw, ok := args["overwrite"]; ok {
+		value, ok := raw.(bool)
+		if !ok {
+			return Result{Content: "argument overwrite must be a boolean", IsError: true}
+		}
+		overwrite = value
+	}
+	fromPath, err := resolvePath(t.root, from)
+	if err != nil {
+		return Result{Content: err.Error(), IsError: true}
+	}
+	toPath, err := resolvePath(t.root, to)
+	if err != nil {
+		return Result{Content: err.Error(), IsError: true}
+	}
+	if !overwrite {
+		if _, err := os.Lstat(toPath); err == nil {
+			return Result{Content: fmt.Sprintf("target %q already exists", to), IsError: true}
+		} else if !os.IsNotExist(err) {
+			return Result{Content: fmt.Sprintf("stat target failed: %v", err), IsError: true}
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(toPath), 0o755); err != nil {
+		return Result{Content: fmt.Sprintf("create destination directory failed: %v", err), IsError: true}
+	}
+	if err := os.Rename(fromPath, toPath); err != nil {
+		return Result{Content: fmt.Sprintf("rename failed: %v", err), IsError: true}
+	}
+	return Result{
+		Content: fmt.Sprintf("renamed %s to %s", from, to),
+		Data:    map[string]any{"from": fromPath, "to": toPath, "overwrite": overwrite},
+	}
 }
 
 type execTool struct {

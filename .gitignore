@@ -3,6 +3,7 @@ var/
 
 # ---- 本地部署密钥（弱密钥仅本机用，不入库）----
 deploy/langfuse/.env
+config.local.json
 
 # ---- 调试产物（临时脚本、LLM 原文轨迹，随时可删）----
 tmp/

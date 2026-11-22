@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zouyilin0911/ai_agent/internal/config"
 	"github.com/zouyilin0911/ai_agent/internal/event"
 	"github.com/zouyilin0911/ai_agent/internal/llm"
 	"github.com/zouyilin0911/ai_agent/internal/logx"
@@ -30,26 +31,61 @@ func main() {
 
 func run() int {
 	var (
-		task      string
-		fake      bool
-		workDir   string
-		dataDir   string
-		skillsDir string
-		learn     bool
-		maxSteps  int
-		maxTokens int
-		verbose   bool
+		task          string
+		fake          bool
+		workDir       string
+		dataDir       string
+		skillsDir     string
+		configPath    string
+		modelOverride string
+		learn         bool
+		maxSteps      int
+		maxTokens     int
+		verbose       bool
 	)
 	flag.StringVar(&task, "task", "", "required task description")
 	flag.BoolVar(&fake, "fake", false, "use the offline fake provider")
 	flag.StringVar(&workDir, "dir", "var/sandboxes/demo", "agent working directory")
 	flag.StringVar(&dataDir, "data-dir", "var", "runtime data directory")
 	flag.StringVar(&skillsDir, "skills-dir", "skills", "learned tools directory")
+	flag.StringVar(&configPath, "config", "", "path to config.json")
+	flag.StringVar(&modelOverride, "model", "", "override the configured model")
 	flag.BoolVar(&learn, "learn", false, "enable the create_tool builtin")
 	flag.IntVar(&maxSteps, "max-steps", 12, "maximum agent steps")
 	flag.IntVar(&maxTokens, "max-tokens", 200000, "maximum cumulative tokens")
 	flag.BoolVar(&verbose, "verbose", false, "print one-line event summaries to stderr")
 	flag.Parse()
+
+	explicit := make(map[string]bool)
+	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+
+	cfgPtr, err := config.Load(configPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "load config failed: %v\n", err)
+		return 1
+	}
+	cfg := config.ApplyEnv(*cfgPtr)
+	override := config.Config{}
+	if explicit["model"] {
+		override.LLM.Model = modelOverride
+	}
+	if explicit["max-steps"] {
+		override.Harness.MaxSteps = maxSteps
+	}
+	if explicit["max-tokens"] {
+		override.Harness.MaxTokens = maxTokens
+	}
+	if explicit["data-dir"] {
+		override.Harness.DataDir = dataDir
+	}
+	if explicit["skills-dir"] {
+		override.Harness.SkillsDir = skillsDir
+	}
+	cfg = config.Merge(cfg, override)
+	maxSteps = cfg.Harness.MaxSteps
+	maxTokens = cfg.Harness.MaxTokens
+	dataDir = cfg.Harness.DataDir
+	skillsDir = cfg.Harness.SkillsDir
 
 	if strings.TrimSpace(task) == "" {
 		fmt.Fprintln(os.Stderr, "task is required")
@@ -84,6 +120,8 @@ func run() int {
 
 	runID := newRunID()
 	logCtx := logx.With(context.Background(), "run_id", runID, "agent_id", "main")
+	apiKey, keySource := cfg.ResolveAPIKey()
+	logx.Infof(logCtx, "config: base_url=%s model=%s key_source=%s", cfg.LLM.BaseURL, cfg.LLM.Model, keySource)
 
 	eventSink, err := event.NewRunJSONLSink(resolvedDataDir, runID)
 	if err != nil {
@@ -103,7 +141,7 @@ func run() int {
 		return 1
 	}
 
-	provider, model, err := buildProvider(fake)
+	provider, model, err := buildProvider(fake, cfg, apiKey)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init provider failed: %v\n", err)
 		return 1
@@ -124,7 +162,7 @@ func run() int {
 		}
 	}
 
-	learned, err := skills.LoadDirWithRunner(resolvedSkillsDir, runner)
+	learned, err := skills.LoadDirWithRunner(resolvedSkillsDir, resolvedWorkDir, runner)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "load learned tools failed: %v\n", err)
 		return 1
@@ -159,6 +197,7 @@ func run() int {
 		Bus:          bus,
 		MaxSteps:     maxSteps,
 		MaxTokens:    maxTokens,
+		Temperature:  cfg.LLM.Temperature,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init engine failed: %v\n", err)
@@ -204,13 +243,18 @@ func resolveDataDir(raw string) (string, error) {
 	return abs, nil
 }
 
-func buildProvider(fake bool) (llm.Provider, string, error) {
+func buildProvider(fake bool, cfg config.Config, apiKey string) (llm.Provider, string, error) {
 	if fake {
 		return llm.NewDefaultFakeProvider(), "fake", nil
 	}
-	provider, err := llm.NewOpenAIFromEnv()
-	if err != nil {
-		return nil, "", err
+	if strings.TrimSpace(cfg.LLM.Model) == "" {
+		return nil, "", fmt.Errorf("llm: model must not be empty")
+	}
+	provider := llm.NewOpenAI(cfg.LLM.BaseURL, apiKey, cfg.LLM.Model)
+	if cfg.LLM.TimeoutSeconds > 0 {
+		timeout := time.Duration(cfg.LLM.TimeoutSeconds) * time.Second
+		provider.Timeout = timeout
+		provider.Client.Timeout = timeout
 	}
 	return provider, provider.Model, nil
 }

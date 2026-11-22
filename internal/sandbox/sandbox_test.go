@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -148,6 +149,49 @@ func TestShellNeverAllowed(t *testing.T) {
 	}
 	if _, err := r.RunArgv(context.Background(), []string{"python3", "-c", "print(1)"}, nil, t.TempDir(), 5*time.Second); err == nil {
 		t.Fatal("argv entrypoint must reject -c flag")
+	}
+}
+
+func TestGitCeilingPreventsParentRepoDiscovery(t *testing.T) {
+	parent := t.TempDir()
+	sub := filepath.Join(parent, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	if output, err := exec.Command("git", "init", parent).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v (%s)", err, output)
+	}
+
+	// sanity check：不设置 ceiling 时，子目录能发现父仓库。
+	sanity := exec.Command("git", "rev-parse", "--is-inside-work-tree")
+	sanity.Dir = sub
+	out, err := sanity.Output()
+	if err != nil || strings.TrimSpace(string(out)) != "true" {
+		t.Fatalf("sanity rev-parse = %q, err = %v; want true", string(out), err)
+	}
+
+	p := DefaultPolicy()
+	p.WorkDir = sub
+	p.ArgvAllowedCommands = append(p.ArgvAllowedCommands, "git")
+	r, err := NewLocalRunner(p)
+	if err != nil {
+		t.Fatalf("NewLocalRunner: %v", err)
+	}
+
+	res, err := r.Run(context.Background(), "git rev-parse --is-inside-work-tree")
+	if err != nil {
+		t.Fatalf("Run git: %v", err)
+	}
+	if res.ExitCode == 0 && strings.TrimSpace(res.Stdout) == "true" {
+		t.Fatalf("String entrypoint discovered parent repo: %q", res.Stdout)
+	}
+
+	res, err = r.RunArgv(context.Background(), []string{"git", "rev-parse", "--is-inside-work-tree"}, nil, sub, 5*time.Second)
+	if err != nil {
+		t.Fatalf("RunArgv git: %v", err)
+	}
+	if res.ExitCode == 0 && strings.TrimSpace(res.Stdout) == "true" {
+		t.Fatalf("Argv entrypoint discovered parent repo: %q", res.Stdout)
 	}
 }
 

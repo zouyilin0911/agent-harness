@@ -1,25 +1,14 @@
 #!/usr/bin/env bash
-# 用真实模型跑一个验收任务。
+# 用真实模型跑一个验收任务（模型配置来自 config.local.json，不再需要 source 环境）
 # 用法: bash scripts/run-task.sh <case> [max-steps]
 #   case: bugfix（默认） | rename | logs
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
-
-set +u
-# shellcheck disable=SC1090
-. "$HOME/.zsh_profile" >/dev/null 2>&1
-set -u
+export PATH="$PATH:/usr/local/go/bin"
 
 CASE="${1:-bugfix}"
 STEPS="${2:-10}"
-export PATH="$PATH:/usr/local/go/bin"
-
-export LLM_BASE_URL="${TOKEN_HUB_BASE_URL:-https://cn-api.tokenhub.com/v1}"
-export LLM_API_KEY="${TOKEN_HUB_APIKEY:-}"
-export LLM_MODEL="${LLM_MODEL:-deepseek-v4.1-flash}"
-
-if [ -z "$LLM_API_KEY" ]; then echo "KEY_MISSING"; exit 1; fi
 
 WORK="var/sandboxes/acc-$CASE"
 rm -rf "$WORK"
@@ -42,8 +31,10 @@ case "$CASE" in
     echo "unknown case: $CASE"; exit 2;;
 esac
 
-echo "=== case=$CASE model=$LLM_MODEL workdir=$WORK ==="
-go run ./cmd/harness -task "$TASK" -dir "$WORK" -data-dir var -max-steps "$STEPS" -verbose
+MODEL="$(python3 -c 'import json;print(json.load(open("config.local.json"))["llm"]["model"])' 2>/dev/null || echo unknown)"
+echo "=== case=$CASE model=$MODEL workdir=$WORK ==="
+
+go run ./cmd/harness -task "$TASK" -dir "$WORK" -data-dir var -max-steps "$STEPS"
 code=$?
 echo "=== harness exit=$code ==="
 
@@ -51,5 +42,5 @@ echo "--- workdir ---"
 ls -la "$WORK"
 echo "--- events tail ---"
 RUN_DIR="$(ls -1dt var/runs/*/ | head -1)"
-tail -3 "$RUN_DIR/events.jsonl" 2>/dev/null
+tail -2 "$RUN_DIR/events.jsonl" 2>/dev/null
 exit "$code"
