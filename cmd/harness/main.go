@@ -43,6 +43,7 @@ func run() int {
 		learn         bool
 		dagDemo       bool
 		dag           bool
+		interactive   bool
 		maxParallel   int
 		maxSteps      int
 		maxTokens     int
@@ -59,6 +60,8 @@ func run() int {
 	flag.BoolVar(&learn, "learn", false, "enable the create_tool builtin")
 	flag.BoolVar(&dagDemo, "dag-demo", false, "run the DAG scheduler demo")
 	flag.BoolVar(&dag, "dag", false, "run the planner + scheduler + sub-agent pipeline")
+	flag.BoolVar(&interactive, "interactive", false, "enter an interactive chat loop")
+	flag.BoolVar(&interactive, "i", false, "alias for -interactive")
 	flag.IntVar(&maxParallel, "max-parallel", 4, "maximum parallel DAG tasks")
 	flag.IntVar(&maxSteps, "max-steps", 16, "maximum agent steps")
 	flag.IntVar(&maxTokens, "max-tokens", 500000, "maximum cumulative tokens")
@@ -96,8 +99,8 @@ func run() int {
 	dataDir = cfg.Harness.DataDir
 	skillsDir = cfg.Harness.SkillsDir
 
-	if strings.TrimSpace(task) == "" {
-		fmt.Fprintln(os.Stderr, "task is required")
+	if strings.TrimSpace(task) == "" && !interactive && !dagDemo {
+		fmt.Fprintln(os.Stderr, "task is required (or use -interactive / -i)")
 		return 1
 	}
 
@@ -309,6 +312,25 @@ func run() int {
 	}
 
 	logx.Infof(logCtx, "harness starting: model=%s workdir=%s max_steps=%d max_tokens=%d", model, resolvedWorkDir, maxSteps, maxTokens)
+
+	if interactive {
+		err := runInteractive(ctx, func(ctx context.Context, line string) (string, error) {
+			result, runErr := engine.Run(ctx, line)
+			if runErr != nil {
+				return "", runErr
+			}
+			if result == nil {
+				return "", fmt.Errorf("agent returned no result")
+			}
+			return result.Output, nil
+		}, os.Stdin, os.Stdout, resolvedWorkDir, model)
+		if err != nil {
+			logx.Errorf(logCtx, "interactive failed: %v", err)
+			fmt.Fprintf(os.Stderr, "interactive failed: %v\n", err)
+			return 1
+		}
+		return 0
+	}
 
 	result, runErr := engine.Run(ctx, task)
 	printSummary(runID, model, resolvedDataDir, eventSink.Path(), store.Path(), result)

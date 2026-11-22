@@ -97,7 +97,35 @@ export LLM_MODEL=deepseek-chat
 | `-data-dir` | `var` | 运行时数据根目录（事件、日志） |
 | `-max-steps` | 16 | 最大轮次 |
 | `-max-tokens` | 500000 | token 预算 |
+| `-dag` | false | 用 planner 拆任务、并行子 agent、汇总（super agent） |
+| `-interactive` / `-i` | false | 进入交互式对话循环 |
 | `-verbose` | false | 每步事件摘要打到 stderr |
+
+---
+
+## 交互模式
+
+```bash
+export PATH="$PATH:/usr/local/go/bin"
+cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/ai_agent
+go run ./cmd/harness -interactive -dir var/sandboxes/chat
+```
+
+进去后直接敲任务，回车交给 agent；会话历史在整个交互期间保留（memory 持续累积）：
+
+```
+interactive agent (workdir=... model=deepseek-v4.1-flash)
+> 列出当前目录有什么
+...（agent 输出）...
+> 写一个 hello.go 打印 hello
+...（agent 输出）...
+> /exit
+bye
+```
+
+内置命令：`/help`、`/exit`、`/quit`。空行跳过。`Ctrl+C` 或 `Ctrl+D` 退出。
+
+> 已知限制：交互会话没有上下文压缩，多轮后 token 会一直涨（压缩是 B 档记忆那一项，尚未接）。
 
 ---
 
