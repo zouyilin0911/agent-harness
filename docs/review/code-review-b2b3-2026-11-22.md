@@ -73,3 +73,36 @@
 4. **M4**：给 board 加 `Predecessors` API，去掉 Snapshot 反解
 
 其中 M4 是之前就登记的 B4 债，这次顺带修掉最划算。
+
+---
+
+## 独立 subagent 深挖补充（合并后）
+
+独立审查（同批代码）确认上述结论无 Critical/High，并额外挖出 3 个我漏掉的：
+
+### 新增 M5 · sched 取消路径不 join worker → goroutine 泄漏 + 返回后乱序写
+
+`sched.go:140-155,197-231`：ctx 取消走 `handleCancel` 只 `info.cancel()` + `delete(active,id)` 就 return，**从不等待 worker goroutine 真正退出**。CLI 里被 os.Exit 掩盖，但内嵌复用时 Run 返回后 worker 仍可能继续 emit 事件/写文件。修法：所有返回路径用 `sync.WaitGroup` join 完在飞任务。
+
+### 新增 M6 · 任务失败根因被吞
+
+`super.go:96-100`：runner 失败时 scheduler 返回 nil error，super 只报笼统的 `status failed`，子 agent 真实错误只在事件里。修法：scheduler 返回 `map[TaskID]error` 或 board 记录 error，super 拼进返回。
+
+### 新增（board，越界但重要）· JoinAny 混合 fan-in 会误取消 JoinAll 前驱
+
+`board.go:282-298`：JoinAny 赢家完成时，`for from := range b.in[to]` 会取消 `to` 的**全部**其它前驱，**不看那条边是 JoinAll 还是 JoinAny**。混合 fan-in（1 个 JoinAll + 1 个 JoinAny）时会把必需的 JoinAll 前驱也取消 → `isReady` 永假 → 「board did not settle」死锁。当前 planner 只产 JoinAll，不可达；一旦开放 JoinAny 规划即触发。修法：取消前先判 `b.in[to][from] == JoinAny`。
+
+### 其余 Low 补
+
+- `spawn.go` `positiveInt` 无上界，极大 float64 → int 溢出未定义。
+- `sub.Run` 对 `MaxSteps/MaxTokens<=0` 静默兜成 12/200000，`0` 意图「无预算」会得到 200000（footgun）。
+- `sub` 递归守卫的 `config error` 分支没像 `fail` 那样填 Summary/截断，返回体不一致。
+
+### 合并后的 Top 6 必修
+
+1. sched：WaitGroup join worker（M5）
+2. super/sched：失败根因进返回 error（M6）
+3. board：JoinAny 混合 fan-in 只取消 JoinAny 前驱（越界项，一起修）
+4. board：加 `Predecessors()`，去 Snapshot 反解（M4）
+5. planner：健壮 JSON 提取 + `blocked_by`/自环/非法字符校验（M3/M4）
+6. loop：类型化 FinishReason / sentinel error（M2）
