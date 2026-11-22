@@ -60,8 +60,8 @@ func run() int {
 	flag.BoolVar(&dagDemo, "dag-demo", false, "run the DAG scheduler demo")
 	flag.BoolVar(&dag, "dag", false, "run the planner + scheduler + sub-agent pipeline")
 	flag.IntVar(&maxParallel, "max-parallel", 4, "maximum parallel DAG tasks")
-	flag.IntVar(&maxSteps, "max-steps", 12, "maximum agent steps")
-	flag.IntVar(&maxTokens, "max-tokens", 200000, "maximum cumulative tokens")
+	flag.IntVar(&maxSteps, "max-steps", 16, "maximum agent steps")
+	flag.IntVar(&maxTokens, "max-tokens", 500000, "maximum cumulative tokens")
 	flag.BoolVar(&verbose, "verbose", false, "print one-line event summaries to stderr")
 	flag.Parse()
 

@@ -95,8 +95,8 @@ export LLM_MODEL=deepseek-chat
 | `-fake` | false | 用脚本化 provider，离线可跑 |
 | `-dir` | `var/sandboxes/demo` | agent 的工作目录（只允许在这里读写） |
 | `-data-dir` | `var` | 运行时数据根目录（事件、日志） |
-| `-max-steps` | 12 | 最大轮次 |
-| `-max-tokens` | 200000 | token 预算 |
+| `-max-steps` | 16 | 最大轮次 |
+| `-max-tokens` | 500000 | token 预算 |
 | `-verbose` | false | 每步事件摘要打到 stderr |
 
 ---

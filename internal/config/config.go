@@ -55,8 +55,8 @@ func Default() Config {
 			TimeoutSeconds: 120,
 		},
 		Harness: HarnessConfig{
-			MaxSteps:  12,
-			MaxTokens: 200000,
+			MaxSteps:  16,
+			MaxTokens: 500000,
 			DataDir:   "var",
 			SkillsDir: "skills",
 		},

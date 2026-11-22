@@ -8,8 +8,8 @@
     "timeout_seconds": 120
   },
   "harness": {
-    "max_steps": 12,
-    "max_tokens": 200000,
+    "max_steps": 16,
+    "max_tokens": 500000,
     "data_dir": "var",
     "skills_dir": "skills"
   }
