@@ -50,6 +50,11 @@
 - 对应架构 §L5 policy（allow/deny/ask）+ §6.4 人审（Waiting/resume）；当前只有沙箱命令白名单，没有"删除/写"这类**语义级**权限。
 - 落地：`tools.Tool` 加 `Annotations()`（readOnly/destructive），policy 层据此拦截并弹确认；交互模式里就是终端一行 `confirm? [y/N]`。
 
+### [ ] 9. 凭据处理：脚本不要 source 整个 profile（安全）
+- **根因**：`init-config.sh` / `env-check.sh` / `llm-smoke.sh` / `run-task.sh` 里都写了 `source ~/.zsh_profile`，它会**重新执行** profile 里的 `export HUGGINGFACE_TOKEN=...` 和 `export TOKEN_HUB_APIKEY=...`，于是这两个明文凭据被导入了 shell 环境，进而被安全扫描标记进会话记录。
+- **正解**：harness 二进制其实已经用 `config.ParseEnvFile` **只解析不执行**（正确）；要改的是这些辅助脚本——别 `source`，改用只读单个 key 的方式（或直接交给 harness 的 dotenv 解析）。
+- **额外建议**：把密钥从 `~/.zsh_profile` 挪到 `~/.config/ai-agent/env`（权限 600），profile 里不再放明文；两个 token 建议轮换。
+
 ---
 
 ## P1（A 档剩余）
