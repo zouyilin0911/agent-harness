@@ -2,7 +2,7 @@ SHELL := /bin/bash
 export PATH := /usr/local/go/bin:$(PATH)
 
 GO ?= go
-PKGS := ./internal/...
+PKGS := ./cmd/... ./internal/...
 
 .PHONY: build test fmt vet clean
 
@@ -13,7 +13,7 @@ test:
 	$(GO) test $(PKGS) -count=1
 
 fmt:
-	gofmt -w internal
+	gofmt -w cmd internal
 
 vet:
 	$(GO) vet $(PKGS)
