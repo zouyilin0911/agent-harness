@@ -75,12 +75,13 @@ const (
 	KindToolCall    EventKind = "tool.call"
 	KindToolResult  EventKind = "tool.result"
 
-	KindTaskReady    EventKind = "task.ready"
-	KindTaskStarted  EventKind = "task.started"
-	KindTaskFinished EventKind = "task.finished"
-	KindTaskFailed   EventKind = "task.failed"
-	KindTaskBlocked  EventKind = "task.blocked"
-	KindBoardSettled EventKind = "board.settled"
+	KindTaskReady     EventKind = "task.ready"
+	KindTaskStarted   EventKind = "task.started"
+	KindTaskFinished  EventKind = "task.finished"
+	KindTaskFailed    EventKind = "task.failed"
+	KindTaskBlocked   EventKind = "task.blocked"
+	KindTaskCancelled EventKind = "task.cancelled"
+	KindBoardSettled  EventKind = "board.settled"
 )
 
 // Event 是审计事实源。Seq 由 event.Bus 统一分配，同一 Run 内从 1 开始连续递增。

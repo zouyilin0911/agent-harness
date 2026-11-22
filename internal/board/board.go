@@ -82,21 +82,22 @@ type edgeKey struct {
 
 // Board 是 DAG 任务板。
 type Board struct {
-	tasks    map[TaskID]Task
-	edges    map[edgeKey]JoinMode
-	out      map[TaskID]map[TaskID]JoinMode
-	in       map[TaskID]map[TaskID]JoinMode
-	indegree map[TaskID]int
+	tasks map[TaskID]Task
+	edges map[edgeKey]JoinMode
+	out   map[TaskID]map[TaskID]JoinMode
+	in    map[TaskID]map[TaskID]JoinMode
+
+	// OnCancel 在任务被置为 Cancelled 后同步调用，供调度器取消执行中的 ctx。
+	OnCancel func(TaskID)
 }
 
 // New 创建空任务板。
 func New() *Board {
 	return &Board{
-		tasks:    make(map[TaskID]Task),
-		edges:    make(map[edgeKey]JoinMode),
-		out:      make(map[TaskID]map[TaskID]JoinMode),
-		in:       make(map[TaskID]map[TaskID]JoinMode),
-		indegree: make(map[TaskID]int),
+		tasks: make(map[TaskID]Task),
+		edges: make(map[edgeKey]JoinMode),
+		out:   make(map[TaskID]map[TaskID]JoinMode),
+		in:    make(map[TaskID]map[TaskID]JoinMode),
 	}
 }
 
@@ -155,7 +156,6 @@ func (b *Board) addEdge(from, to TaskID, mode JoinMode) {
 	b.edges[key] = mode
 	b.out[from][to] = mode
 	b.in[to][from] = mode
-	b.indegree[to]++
 }
 
 func (b *Board) ensure(id TaskID) {
@@ -277,11 +277,6 @@ func (b *Board) Complete(id TaskID) []TaskID {
 	before := b.readySet(b.ReadySet())
 	task.Status = Completed
 	b.tasks[id] = task
-	for to := range b.out[id] {
-		if b.indegree[to] > 0 {
-			b.indegree[to]--
-		}
-	}
 
 	// JoinAny：任一前驱完成后取消其余前驱，但不让取消失败反向阻塞当前汇聚节点。
 	for to, mode := range b.out[id] {
@@ -333,6 +328,7 @@ func (b *Board) cancelTask(id, skip TaskID) {
 	}
 	task.Status = Cancelled
 	b.tasks[id] = task
+	b.notifyCancel(id)
 	for next := range b.out[id] {
 		if next == skip {
 			continue
@@ -346,6 +342,14 @@ func (b *Board) cancelTask(id, skip TaskID) {
 	}
 }
 
+func (b *Board) notifyCancel(id TaskID) {
+	if b.OnCancel != nil {
+		b.OnCancel(id)
+	}
+}
+
+// blockDownstream 递归阻断 Pending 下游；Running 子节点不降级，
+// 因为它已经在执行，是否取消由调度器决定。
 func (b *Board) blockDownstream(id TaskID) {
 	for next := range b.out[id] {
 		task := b.tasks[next]

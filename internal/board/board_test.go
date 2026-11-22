@@ -144,6 +144,34 @@ func TestSnapshotParses(t *testing.T) {
 	}
 }
 
+func TestOnCancelJoinAny(t *testing.T) {
+	b := New()
+	mustAdd(t, b, Task{ID: "A"}, Task{ID: "B"}, Task{ID: "C"})
+	mustEdge(t, b, "A", "C", JoinAny)
+	mustEdge(t, b, "B", "C", JoinAny)
+	var cancelled []TaskID
+	b.OnCancel = func(id TaskID) { cancelled = append(cancelled, id) }
+
+	if err := b.Start("A"); err != nil {
+		t.Fatalf("Start A: %v", err)
+	}
+	b.Complete("A")
+	if !reflect.DeepEqual(cancelled, []TaskID{"B"}) {
+		t.Fatalf("OnCancel = %v, want [B]", cancelled)
+	}
+}
+
+func TestOnCancelPublicCancel(t *testing.T) {
+	b := New()
+	mustAdd(t, b, Task{ID: "A"})
+	var cancelled []TaskID
+	b.OnCancel = func(id TaskID) { cancelled = append(cancelled, id) }
+	b.Cancel("A")
+	if !reflect.DeepEqual(cancelled, []TaskID{"A"}) {
+		t.Fatalf("OnCancel = %v, want [A]", cancelled)
+	}
+}
+
 func TestAddAndEdgeValidation(t *testing.T) {
 	b := New()
 	if err := b.Add(Task{ID: ""}); err == nil {

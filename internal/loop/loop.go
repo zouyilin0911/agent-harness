@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/zouyilin0911/ai_agent/internal/event"
@@ -56,6 +57,8 @@ type Engine struct {
 	maxTokens        int
 	temperature      float64
 	requestMaxTokens int
+	emitErr          error
+	runCtx           context.Context
 }
 
 // New 创建 Engine 并校验必要依赖。
@@ -105,8 +108,10 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 	result := &Result{}
 	started := time.Now()
 	defer func() { result.Duration = time.Since(started) }()
+	e.emitErr = nil
 
 	logCtx := logx.With(ctx, "run_id", e.runID, "agent_id", e.agentID)
+	e.runCtx = logCtx
 	logx.Infof(logCtx, "run started: model=%s max_steps=%d max_tokens=%d", e.model, e.maxSteps, e.maxTokens)
 
 	e.emit(schema.KindRunStarted, map[string]any{
@@ -132,6 +137,9 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 		result.Steps = step
 		if err := ctx.Err(); err != nil {
 			return e.fail(result, "canceled", fmt.Errorf("canceled: %w", err))
+		}
+		if e.emitErr != nil {
+			return e.fail(result, "event store failed", e.emitErr)
 		}
 
 		history, err := e.memory.Messages(ctx)
@@ -187,11 +195,23 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 		if err := e.memory.Append(ctx, assistant); err != nil {
 			return e.fail(result, "memory error", fmt.Errorf("append assistant message failed: %w", err))
 		}
+		if e.maxTokens > 0 && result.Usage.TotalTokens > e.maxTokens {
+			return e.fail(result, "token budget exceeded", fmt.Errorf("token budget exceeded: used %d, limit %d", result.Usage.TotalTokens, e.maxTokens))
+		}
 
 		if len(assistant.ToolCalls) == 0 {
+			if strings.TrimSpace(assistant.Content) == "" {
+				logx.Warnf(logCtx, "assistant returned empty content without tool calls")
+			}
+			if e.emitErr != nil {
+				return e.fail(result, "event store failed", e.emitErr)
+			}
 			result.Output = assistant.Content
 			result.FinishReason = "assistant"
 			e.emitRunFinished(result)
+			if e.emitErr != nil {
+				return e.fail(result, "event store failed", e.emitErr)
+			}
 			logx.Infof(logCtx, "run finished: reason=assistant steps=%d total_tokens=%d", result.Steps, result.Usage.TotalTokens)
 			return result, nil
 		}
@@ -244,7 +264,13 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			if call.Name == tools.FinishToolName {
 				result.Output = toolResult.Content
 				result.FinishReason = "finish"
+				if e.emitErr != nil {
+					return e.fail(result, "event store failed", e.emitErr)
+				}
 				e.emitRunFinished(result)
+				if e.emitErr != nil {
+					return e.fail(result, "event store failed", e.emitErr)
+				}
 				logx.Infof(logCtx, "run finished: reason=finish steps=%d tool_calls=%d total_tokens=%d", result.Steps, len(result.ToolCalls), result.Usage.TotalTokens)
 				return result, nil
 			}
@@ -253,8 +279,8 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 		if err := ctx.Err(); err != nil {
 			return e.fail(result, "canceled", fmt.Errorf("canceled: %w", err))
 		}
-		if e.maxTokens > 0 && result.Usage.TotalTokens > e.maxTokens {
-			return e.fail(result, "token budget exceeded", fmt.Errorf("token budget exceeded: used %d, limit %d", result.Usage.TotalTokens, e.maxTokens))
+		if e.emitErr != nil {
+			return e.fail(result, "event store failed", e.emitErr)
 		}
 	}
 
@@ -296,7 +322,14 @@ func (e *Engine) emit(kind schema.EventKind, data any) {
 		Data:    schema.MarshalData(data),
 	}
 	if err := e.bus.Emit(ev); err != nil {
-		logx.Errorf(context.Background(), "emit %s failed: %v", kind, err)
+		if e.emitErr == nil {
+			e.emitErr = err
+		}
+		logCtx := e.runCtx
+		if logCtx == nil {
+			logCtx = context.Background()
+		}
+		logx.Errorf(logCtx, "emit %s failed: %v", kind, err)
 	}
 }
 

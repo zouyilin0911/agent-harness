@@ -53,6 +53,7 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 	if err := b.Validate(); err != nil {
 		return fmt.Errorf("scheduler: %w", err)
 	}
+	start := time.Now()
 	maxParallel := s.MaxParallel
 	if maxParallel <= 0 {
 		maxParallel = 4
@@ -120,6 +121,14 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 	}
 	active := make(map[board.TaskID]*runningTask)
 	results := make(chan workerResult, maxParallel)
+	b.OnCancel = func(id board.TaskID) {
+		if info, ok := active[id]; ok {
+			info.cancel()
+			delete(active, id)
+			cancelled, _ := b.Task(id)
+			emitTask(schema.KindTaskCancelled, cancelled, time.Since(info.started), nil)
+		}
+	}
 	handleCancel := func() error {
 		before := beforeStatus()
 		ids := make([]board.TaskID, 0, len(active))
@@ -128,11 +137,10 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 		}
 		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 		for _, id := range ids {
-			info := active[id]
-			info.cancel()
+			if _, ok := active[id]; !ok {
+				continue
+			}
 			b.Cancel(id)
-			cancelled, _ := b.Task(id)
-			emitTask(schema.KindTaskFailed, cancelled, time.Since(info.started), fmt.Errorf("canceled: %w", ctx.Err()))
 		}
 		emitBlocked(before)
 		return fmt.Errorf("scheduler: context canceled: %w", ctx.Err())
@@ -195,7 +203,7 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 		if b.Settled() {
 			emit(schema.KindBoardSettled, map[string]any{
 				"tasks":       len(b.Tasks()),
-				"duration_ms": 0,
+				"duration_ms": time.Since(start).Milliseconds(),
 			})
 			return nil
 		}
@@ -227,7 +235,7 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 				if ctx.Err() != nil {
 					b.Cancel(res.id)
 					cancelled, _ := b.Task(res.id)
-					emitTask(schema.KindTaskFailed, cancelled, res.duration, fmt.Errorf("canceled: %w", ctx.Err()))
+					emitTask(schema.KindTaskCancelled, cancelled, res.duration, nil)
 					continue
 				}
 				before := beforeStatus()
@@ -241,14 +249,6 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run func(ctx contex
 				finished, _ := b.Task(res.id)
 				emitTask(schema.KindTaskFinished, finished, res.duration, nil)
 				emitReady(newReady)
-			}
-
-			// JoinAny 可能取消仍在运行的兄弟任务，及时释放其并发槽位。
-			for id, running := range active {
-				if task, ok := b.Task(id); !ok || task.Status == board.Cancelled {
-					running.cancel()
-					delete(active, id)
-				}
 			}
 			dispatch()
 		}

@@ -2,6 +2,8 @@ package loop
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -112,6 +114,112 @@ func TestEngineFakeThreeTurns(t *testing.T) {
 	}
 	if string(data) != "hello harness\n" {
 		t.Fatalf("hello.txt = %q", string(data))
+	}
+}
+
+func TestEngineFailsWhenEventStoreFails(t *testing.T) {
+	bus := event.NewBus()
+	bus.AddSink(&failFirstSink{})
+	store := memory.NewMemStore()
+	registry := tools.NewRegistry()
+	registry.MustRegister(tools.NewBuiltinSet(t.TempDir(), nil)...)
+	engine, err := New(Options{
+		RunID:     "run-emit",
+		AgentID:   "main",
+		Model:     "fake",
+		Provider:  llm.NewDefaultFakeProvider(),
+		Tools:     registry,
+		Memory:    store,
+		Bus:       bus,
+		MaxSteps:  3,
+		MaxTokens: 1000,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	result, err := engine.Run(context.Background(), "trigger emit failure")
+	if err == nil {
+		t.Fatal("expected event store error")
+	}
+	if result.FinishReason != "event store failed" {
+		t.Fatalf("finish reason = %q, want event store failed", result.FinishReason)
+	}
+}
+
+type failFirstSink struct {
+	calls int
+}
+
+func (s *failFirstSink) Emit(schema.Event) error {
+	s.calls++
+	if s.calls == 1 {
+		return errors.New("disk full")
+	}
+	return nil
+}
+
+func (*failFirstSink) Close() error { return nil }
+
+type recordingTool struct {
+	calls int
+}
+
+func (*recordingTool) Name() string        { return "record" }
+func (*recordingTool) Description() string { return "record a tool call for assertions" }
+func (*recordingTool) Parameters() json.RawMessage {
+	return json.RawMessage(`{"type":"object"}`)
+}
+func (t *recordingTool) Execute(context.Context, map[string]any) tools.Result {
+	t.calls++
+	return tools.Result{Content: "recorded"}
+}
+
+func TestBudgetStopsBeforeToolExecution(t *testing.T) {
+	bus := event.NewBus()
+	sink := event.NewMemorySink()
+	bus.AddSink(sink)
+	store := memory.NewMemStore()
+	registry := tools.NewRegistry()
+	recorder := &recordingTool{}
+	registry.MustRegister(recorder)
+
+	provider := llm.NewFakeProvider(llm.Response{
+		Message: schema.Message{
+			Role: schema.RoleAssistant,
+			ToolCalls: []schema.ToolCall{
+				{ID: "call-1", Name: "record", Arguments: map[string]any{}},
+			},
+		},
+		Usage: schema.Usage{PromptTokens: 100, CompletionTokens: 50, TotalTokens: 150},
+	})
+	engine, err := New(Options{
+		RunID:     "run-budget",
+		AgentID:   "main",
+		Model:     "fake",
+		Provider:  provider,
+		Tools:     registry,
+		Memory:    store,
+		Bus:       bus,
+		MaxSteps:  3,
+		MaxTokens: 100,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	result, err := engine.Run(context.Background(), "over budget")
+	if err == nil || !strings.Contains(err.Error(), "token budget exceeded") {
+		t.Fatalf("Run error = %v, want token budget exceeded", err)
+	}
+	if result.FinishReason != "token budget exceeded" {
+		t.Fatalf("finish reason = %q, want token budget exceeded", result.FinishReason)
+	}
+	if recorder.calls != 0 {
+		t.Fatalf("tool was called %d times, want 0", recorder.calls)
+	}
+	for _, kind := range sink.Kinds() {
+		if kind == schema.KindToolCall {
+			t.Fatal("tool.call event should not be emitted after budget failure")
+		}
 	}
 }
 

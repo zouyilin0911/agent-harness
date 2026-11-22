@@ -197,6 +197,10 @@ func TestSchedulerCancelMarksInFlightCancelled(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	s := &Scheduler{MaxParallel: 2, RunID: "run-cancel"}
+	bus := event.NewBus()
+	sink := event.NewMemorySink()
+	bus.AddSink(sink)
+	s.Bus = bus
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
 	go func() { errCh <- s.Run(ctx, b, run) }()
@@ -223,6 +227,85 @@ func TestSchedulerCancelMarksInFlightCancelled(t *testing.T) {
 		if task.Status != board.Cancelled {
 			t.Fatalf("%s status = %s, want cancelled", id, task.Status)
 		}
+	}
+	var cancelled, failed int
+	for _, kind := range sink.Kinds() {
+		switch kind {
+		case schema.KindTaskCancelled:
+			cancelled++
+		case schema.KindTaskFailed:
+			failed++
+		}
+	}
+	if cancelled != 2 || failed != 0 {
+		t.Fatalf("cancelled=%d failed=%d, want 2/0", cancelled, failed)
+	}
+}
+
+func TestJoinAnyCancelsLoserContext(t *testing.T) {
+	b := board.New()
+	for _, task := range []board.Task{
+		{ID: "A"},
+		{ID: "B"},
+		{ID: "C"},
+	} {
+		if err := b.Add(task); err != nil {
+			t.Fatalf("Add %s: %v", task.ID, err)
+		}
+	}
+	if err := b.AddEdge("A", "C", board.JoinAny); err != nil {
+		t.Fatalf("AddEdge A->C: %v", err)
+	}
+	if err := b.AddEdge("B", "C", board.JoinAny); err != nil {
+		t.Fatalf("AddEdge B->C: %v", err)
+	}
+
+	aStarted := make(chan struct{})
+	bStarted := make(chan struct{})
+	run := func(ctx context.Context, task board.Task) (any, error) {
+		switch task.ID {
+		case "A":
+			close(aStarted)
+			<-bStarted
+			return "A", nil
+		case "B":
+			close(bStarted)
+			select {
+			case <-ctx.Done():
+				t.Log("canceled")
+			case <-time.After(2 * time.Second):
+				t.Error("loser not canceled")
+				return nil, nil
+			}
+			return nil, ctx.Err()
+		default:
+			return nil, nil
+		}
+	}
+
+	bus := event.NewBus()
+	sink := event.NewMemorySink()
+	bus.AddSink(sink)
+	s := &Scheduler{MaxParallel: 4, Bus: bus, RunID: "run-joinany"}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := s.Run(ctx, b, run); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if task, _ := b.Task("B"); task.Status != board.Cancelled {
+		t.Fatalf("B status = %s, want cancelled", task.Status)
+	}
+	var cancelled, failed int
+	for _, kind := range sink.Kinds() {
+		switch kind {
+		case schema.KindTaskCancelled:
+			cancelled++
+		case schema.KindTaskFailed:
+			failed++
+		}
+	}
+	if cancelled != 1 || failed != 0 {
+		t.Fatalf("cancelled=%d failed=%d, want 1/0", cancelled, failed)
 	}
 }
 
