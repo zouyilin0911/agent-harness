@@ -135,6 +135,22 @@ references/                               ← 上游源码副本（gitignore，1
 
 ---
 
+## 自学习工具（PoC）
+
+`skills/<name>/` 下有 `tool.json` + 脚本就是"一个学到的工具"，启动时自动加载（只加载 `validated` / `trusted`）：
+
+```bash
+go run ./cmd/harness -fake -task "..." -learn     # -learn 才会暴露 create_tool
+```
+
+- 参数**通过 stdin JSON** 传给脚本，入口走 argv（不经 shell），所以不存在拼接注入；
+- `create_tool` 写文件 → 静态检查 → 用 `sample_args` 冒烟 → 通过才标 `validated`；
+- `draft` 状态的工具**不会**出现在模型可见的工具列表里。
+
+设计与"自己更新工具"的版本化方案见 [docs/self-learning-tools.md](docs/self-learning-tools.md)。
+
+---
+
 ## 下一步（B 档，尚未实现）
 
 1. DAG 任务板：并行子 agent + 依赖 + fan-in（设计见架构文档第 7 章）

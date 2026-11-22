@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -122,5 +124,51 @@ func TestRejectShellInjection(t *testing.T) {
 	// 对照：不带元字符的同名命令必须能跑。
 	if _, err := r.Run(context.Background(), "echo ok"); err != nil {
 		t.Fatalf("普通命令 echo ok 不应被拒: %v", err)
+	}
+}
+
+// TestShellNeverAllowed 是 4 次安全回归：
+// 把 sh 放进任何白名单都会让 `sh -c "..."` 绕过元字符检查，所以两个入口都硬禁 shell。
+func TestShellNeverAllowed(t *testing.T) {
+	p := DefaultPolicy()
+	p.WorkDir = t.TempDir()
+	// 即使调用方手滑把 sh 配进白名单，也必须被拒。
+	p.AllowedCommands = append(p.AllowedCommands, "sh", "bash")
+	p.ArgvAllowedCommands = append(p.ArgvAllowedCommands, "sh", "bash")
+	r, err := NewLocalRunner(p)
+	if err != nil {
+		t.Fatalf("NewLocalRunner: %v", err)
+	}
+
+	if _, err := r.Run(context.Background(), `sh -c "echo pwned"`); err == nil {
+		t.Fatal("string entrypoint must reject sh")
+	}
+	if _, err := r.RunArgv(context.Background(), []string{"sh", "-c", "echo pwned"}, nil, t.TempDir(), time.Second); err == nil {
+		t.Fatal("argv entrypoint must reject sh")
+	}
+	if _, err := r.RunArgv(context.Background(), []string{"python3", "-c", "print(1)"}, nil, t.TempDir(), 5*time.Second); err == nil {
+		t.Fatal("argv entrypoint must reject -c flag")
+	}
+}
+
+// TestRunArgvPython 验证非 shell 的 argv 执行路径可用（learned tool 走这条）。
+func TestRunArgvPython(t *testing.T) {
+	p := DefaultPolicy()
+	r, err := NewLocalRunner(p)
+	if err != nil {
+		t.Fatalf("NewLocalRunner: %v", err)
+	}
+	dir := t.TempDir()
+	script := "import sys,json\nprint('words=' + str(len(json.load(sys.stdin)['text'].split())))\n"
+	if err := os.WriteFile(filepath.Join(dir, "main.py"), []byte(script), 0o644); err != nil {
+		t.Fatalf("写脚本: %v", err)
+	}
+	res, err := r.RunArgv(context.Background(), []string{"python3", "main.py"},
+		[]byte(`{"text":"a b c"}`), dir, 10*time.Second)
+	if err != nil {
+		t.Fatalf("RunArgv: %v", err)
+	}
+	if res.ExitCode != 0 || !strings.Contains(res.Stdout, "words=3") {
+		t.Fatalf("exit=%d stdout=%q, want words=3", res.ExitCode, res.Stdout)
 	}
 }

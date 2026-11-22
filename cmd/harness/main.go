@@ -20,6 +20,7 @@ import (
 	"github.com/zouyilin0911/ai_agent/internal/memory"
 	"github.com/zouyilin0911/ai_agent/internal/sandbox"
 	"github.com/zouyilin0911/ai_agent/internal/schema"
+	"github.com/zouyilin0911/ai_agent/internal/skills"
 	"github.com/zouyilin0911/ai_agent/internal/tools"
 )
 
@@ -33,6 +34,8 @@ func run() int {
 		fake      bool
 		workDir   string
 		dataDir   string
+		skillsDir string
+		learn     bool
 		maxSteps  int
 		maxTokens int
 		verbose   bool
@@ -41,6 +44,8 @@ func run() int {
 	flag.BoolVar(&fake, "fake", false, "use the offline fake provider")
 	flag.StringVar(&workDir, "dir", "var/sandboxes/demo", "agent working directory")
 	flag.StringVar(&dataDir, "data-dir", "var", "runtime data directory")
+	flag.StringVar(&skillsDir, "skills-dir", "skills", "learned tools directory")
+	flag.BoolVar(&learn, "learn", false, "enable the create_tool builtin")
 	flag.IntVar(&maxSteps, "max-steps", 12, "maximum agent steps")
 	flag.IntVar(&maxTokens, "max-tokens", 200000, "maximum cumulative tokens")
 	flag.BoolVar(&verbose, "verbose", false, "print one-line event summaries to stderr")
@@ -59,6 +64,11 @@ func run() int {
 	resolvedWorkDir, err := filepath.Abs(workDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "invalid dir: %v\n", err)
+		return 1
+	}
+	resolvedSkillsDir, err := filepath.Abs(skillsDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid skills-dir: %v\n", err)
 		return 1
 	}
 	if err := os.MkdirAll(resolvedWorkDir, 0o755); err != nil {
@@ -112,6 +122,29 @@ func run() int {
 			fmt.Fprintf(os.Stderr, "register tool failed: %v\n", err)
 			return 1
 		}
+	}
+
+	learned, err := skills.LoadDirWithRunner(resolvedSkillsDir, runner)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "load learned tools failed: %v\n", err)
+		return 1
+	}
+	learnedNames := make([]string, 0, len(learned))
+	for _, skill := range learned {
+		if err := registry.Register(skill); err != nil {
+			fmt.Fprintf(os.Stderr, "register learned tool failed: %v\n", err)
+			return 1
+		}
+		learnedNames = append(learnedNames, skill.Name())
+	}
+	logx.Infof(logCtx, "loaded %d learned tools: %v", len(learnedNames), learnedNames)
+	if learn {
+		createTool := skills.NewCreateTool(resolvedSkillsDir, runner, "run:"+runID)
+		if err := registry.Register(createTool); err != nil {
+			fmt.Fprintf(os.Stderr, "register create_tool failed: %v\n", err)
+			return 1
+		}
+		logx.Infof(logCtx, "create_tool enabled: skills_dir=%s", resolvedSkillsDir)
 	}
 
 	systemPrompt := fmt.Sprintf("you are a minimal ai agent harness running in %s. use the provided tools to complete the task; when finished, call finish with a concise summary. all file paths are relative to the working directory and must not escape it.", resolvedWorkDir)

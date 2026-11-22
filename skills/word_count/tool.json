@@ -1,0 +1,19 @@
+{
+  "name": "word_count",
+  "version": 1,
+  "status": "trusted",
+  "description": "count words, lines and bytes of a UTF-8 text file",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "file path to read"
+      }
+    },
+    "required": ["path"]
+  },
+  "entry": ["python3", "main.py"],
+  "timeout_seconds": 20,
+  "created_by": "seed"
+}
