@@ -29,6 +29,27 @@
 - 现在 events/messages/logs 已在 `var/`（data-dir）下，方向对；但要**审计**：learned tool 的 `create_tool`、`word_count` 示例、以及任何临时文件，有没有落到 workdir。
 - 目标：workdir 里只应有"agent 本次任务真正要改的东西"，agent 自己的记忆/日志/轨迹一个都不许进。
 
+### [ ] 5. 交互模式退出前确认
+- 敲 `/exit` / `/quit` 时提示 `exit? [y/N]`，输入 `y` 才退出；直接回车 / 其它输入继续会话。
+- `Ctrl+C` 第一次只中断当前 turn（不退出），第二次才提示退出。
+
+---
+
+## P1（本次新增：能力与安全）
+
+### [ ] 6. web_fetch 内置工具
+- **结论：集成到终端（builtin tool），不用 skill**。理由：fetch 是低频、无状态、通用能力，且需要 SSRF 防护（解析目标 IP、拒绝内网/环回/链路本地），这部分必须由 Go 代码控制，放 skill（脚本）里反而管不住。
+- 实现：`net/http` 直接发（不经 shell），超时 15s，响应体截断 512KB，`Content-Type` 白名单（HTML/文本/JSON），`GET` only，禁重定向到内网。
+
+### [ ] 7. web_search 用 skill 实现
+- **结论：用 skill，不集成到终端**。理由：搜索后端各家不一（Serper/Bing/SearXNG/自建），skill 的 `SKILL.md + 脚本` 天然可插拔、可人审，换引擎只换文件不动内核；这也正好验证自学习工具的 skill 通道。
+- 首个 skill 建议包一个本地可自部署的 SearXNG（`http://127.0.0.1:8080/search?q=...&format=json`），零 API key。
+
+### [ ] 8. 权限系统（危险操作需权限 + 人工确认）
+- 把"能力"与"权限"分开：`delete/rm`、覆盖写、网络出站等操作带**权限标签**；默认只读工具直接放行，危险工具走 `ask_user`（人工确认）。
+- 对应架构 §L5 policy（allow/deny/ask）+ §6.4 人审（Waiting/resume）；当前只有沙箱命令白名单，没有"删除/写"这类**语义级**权限。
+- 落地：`tools.Tool` 加 `Annotations()`（readOnly/destructive），policy 层据此拦截并弹确认；交互模式里就是终端一行 `confirm? [y/N]`。
+
 ---
 
 ## P1（A 档剩余）
