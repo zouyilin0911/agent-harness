@@ -40,6 +40,8 @@ func run() int {
 		envFile       string
 		modelOverride string
 		learn         bool
+		dagDemo       bool
+		maxParallel   int
 		maxSteps      int
 		maxTokens     int
 		verbose       bool
@@ -53,6 +55,8 @@ func run() int {
 	flag.StringVar(&envFile, "env-file", "", "extra dotenv file to read the API key from")
 	flag.StringVar(&modelOverride, "model", "", "override the configured model")
 	flag.BoolVar(&learn, "learn", false, "enable the create_tool builtin")
+	flag.BoolVar(&dagDemo, "dag-demo", false, "run the DAG scheduler demo")
+	flag.IntVar(&maxParallel, "max-parallel", 4, "maximum parallel DAG tasks")
 	flag.IntVar(&maxSteps, "max-steps", 12, "maximum agent steps")
 	flag.IntVar(&maxTokens, "max-tokens", 200000, "maximum cumulative tokens")
 	flag.BoolVar(&verbose, "verbose", false, "print one-line event summaries to stderr")
@@ -137,6 +141,17 @@ func run() int {
 	}
 	defer bus.Close()
 
+	ctx, stop := signal.NotifyContext(logCtx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if dagDemo {
+		if err := runDAGDemo(ctx, bus, runID, maxParallel); err != nil {
+			logx.Errorf(logCtx, "dag demo failed: %v", err)
+			fmt.Fprintf(os.Stderr, "dag demo failed: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
 	store, err := memory.NewRunJSONLStore(resolvedDataDir, runID)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init memory failed: %v\n", err)
@@ -207,8 +222,6 @@ func run() int {
 	}
 
 	logx.Infof(logCtx, "harness starting: model=%s workdir=%s max_steps=%d max_tokens=%d", model, resolvedWorkDir, maxSteps, maxTokens)
-	ctx, stop := signal.NotifyContext(logCtx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	result, runErr := engine.Run(ctx, task)
 	printSummary(runID, model, resolvedDataDir, eventSink.Path(), store.Path(), result)
