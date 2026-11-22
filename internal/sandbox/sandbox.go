@@ -39,7 +39,7 @@ const shellCommands = "sh bash zsh dash ksh"
 // go 与 git 仍然能读文件、执行代码；真正的隔离依赖 B 档 microsandbox/Docker。
 func DefaultPolicy() Policy {
 	return Policy{
-		AllowedCommands:     []string{"go", "git", "echo", "pwd"},
+		AllowedCommands:     []string{"go", "git", "echo", "pwd", "gofmt"},
 		ArgvAllowedCommands: []string{"python3", "node"},
 		Timeout:             30 * time.Second,
 		MaxOutputBytes:      8 * 1024,

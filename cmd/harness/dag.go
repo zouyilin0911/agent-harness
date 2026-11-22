@@ -45,9 +45,11 @@ func runDAGMode(
 	}
 
 	childTools := registry.Without(tools.SpawnAgentToolName)
-	childSteps := maxSteps / 2
+	// 子 agent 与主编排共享同一预算口径：DAG 模式下主循环不自己跑模型，
+	// 步数预算应完整下放给子 agent，而不是减半（减半会导致"写了文件还要自校验"的任务超步数）。
+	childSteps := maxSteps
 	if childSteps <= 0 {
-		childSteps = 1
+		childSteps = 12
 	}
 	emit := func(kind schema.EventKind, data map[string]any) {
 		if err := bus.Emit(schema.Event{
