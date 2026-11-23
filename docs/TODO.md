@@ -1,64 +1,128 @@
 # TODO / 待办清单
 
-> 最后更新 2026-11-22。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项，P2 是代码审查 backlog。
+> 最后更新 2026-11-23。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项，P2 是代码审查 backlog。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成。
+
+## 本轮完成（2026-11-23）
+
+- [x] **#1 记忆压缩**：见 [token-budget.md](token-budget.md)。实测 30 步会话累计 875,519 token，
+  其中 95% 是重复发送的历史。已落地：窗口切分 + 确定性摘要 + 工具结果裁剪 + 预算三拆。
+- [x] **#7 web_search**：改为 provider 级**服务端联网工具**（`deepseek_web_search` /
+  `deepseek_read_url`），不再走 skill + 独立搜索接口。
+  原因：DeepSeek 自 2026-11-18 12:00 起，模型自己触发的服务端搜索/抓取**不计费**，只按 token 计费；
+  而直连 `/v1/tools/search` 仍按每千次成功请求收费。免费方案只能在 provider 层实现（skill 走的是收费接口）。
+  网关不支持时自动降级为不带服务端工具重试，不会把 run 拖死。
+- [x] **#10 调用日志**：新增 `var/logs/calls.jsonl`，`llm.request/response`、`tool.call/result`、
+  `memory.compacted` 各一行，含 step / 消息数 / 估算 token / 实际 usage / 是否裁剪。
+- [x] **#3 记忆分层**：MD 真源（user/project/session）+ 仓库内 `runlog/ai-agent/` 默认根 + 派生索引（倒排/向量）+ `memory_note` / `memory_recall` 工具。原 F:/ai-agent/ 已迁移。
+- [x] **#2 终端彩色输出**：`internal/termio`（TTY + NO_COLOR 检测），日志 `[Info]/[Warn]/[Error]` 标记、
+  verbose 事件流、交互错误与上下文行均着色；只染 stderr/stdout，`app.log` 保持纯文本。新增 `-color`。
+- [x] **#8 删除权限（先做最小版）**：`delete_file` 锁在 `-dir` 内、拒 symlink / 递归，
+  经 `tools.WithApprover` 人工确认；交互模式复用 REPL scanner 弹 `y/N`，非交互默认拒绝。
+- [x] **运行结束打印上下文用量**：`Result.ContextTokens/ContextLimit`，run.finished 事件与
+  交互每轮都回显 `context=used/limit (pct)`，与累计 `total_tokens` 分开。
+
+---
 
 ## P0（本次新增，来自实际使用反馈）
 
-### [ ] 1. 记忆压缩（token 超限）
+### [x] 1. 记忆压缩（token 超限）
 - **现象**：交互多轮后 `token budget exceeded: used 532785, limit 500000`。
-- **根因**：交互会话 memory 只增不减，没有压缩；`max_tokens` 只是硬上限。
-- **方案**（B 档记忆那项）：① 窗口压缩（丢最老的非 system 消息，插 `[earlier truncated]` 标记）；② LLM 摘要压缩（把前半段历史摘要成一条）；③ 分层记忆（短期=当前上下文 / 会话=events+messages / 长期=MD 文件）。
-- **触发**：每步算 `estimated_tokens`，达阈值（如 80%）就压缩，而不是等超了才报错。
-- **注**：不要靠"继续放大 max_tokens"——那只推迟问题，压缩才是正解。
+- **实际取证**：`var/runs/20261122-115112-015590` 共 30 次 LLM 调用，
+  prompt 830,945 / completion 44,574，单次上下文最大 46,930 —— 累计是上下文的 18.7 倍。
+- **根因**：① 只有一个 `max_tokens` 闸，判的是**累计**用量，却被当成上下文预算；
+  ② 历史只增不减，每步全量重发；③ 工具结果原样入库（单条最大 13.5KB）；
+  ④ 交互会话跨轮不整理，第 2 轮起步就是 30K。
+- **已落地**：
+  - `memory.Compact`（窗口切分 + 确定性摘要 + UTF-8 安全裁剪）+ `Store.Replace`；
+  - `loop` 每步估算，超 `compact_at_tokens`（默认 40K，成本闸）即压缩，最多两轮递进收紧；
+  - 预算拆成 `compact_at_tokens`（压缩水位）、`context_limit`（单次请求硬上限，默认 120K）
+    与 `max_tokens`（累计成本，默认 200 万）；
+  - 工具结果入库前按 `tool_result_chars`（默认 6000）裁剪。
+- **详见**：[docs/token-budget.md](token-budget.md)
 
-### [ ] 2. 终端彩色输出（交互模式）
-- 交互 REPL 里用 ANSI 颜色区分：**输出**（普通）/ **工具调用**（如青色）/ **错误**（红色）/ **思考 reasoning**（如灰色，需流式或 reasoning 字段）。
-- 中断（Ctrl+C）时也要把已产生的输出完整打印，不能只退出一行。
-- 实现建议：加一层 `termio`（先手写 ANSI，不引第三方），`-verbose` 的事件流同时做颜色化；无 TTY 时自动降级为纯文本（`os.Stdout` 判 `isatty`）。
+### [x] 2. 终端彩色输出（交互模式）
+- 已落地 `internal/termio`：TTY + NO_COLOR 检测，`-color=auto|always|never`。
+  工具调用青 / LLM 蓝 / 错误红 / reasoning 灰 / 次要信息暗；logx 的 `[Info]/[Warn]/[Error]` 标记着色，
+  但只染 stderr，`app.log` 与 `calls.jsonl` 仍为纯文本。
+- 未完成：Ctrl+C 第一次只中断当前 turn、第二次才退出（当前仍是 `signal.NotifyContext` 直接取消）。
 
-### [ ] 3. 记忆按类型分文件
-- 现在 memory 只有一个 `messages.jsonl`。要拆成：
-  - **用户记忆**：`memory/user/`（跨项目事实，MD，一个事实一个文件）
-  - **工作记忆**：`memory/project/`（本仓库约定/架构决策）
-  - **会话记忆**：`var/runs/<runID>/messages.jsonl`（本次会话）
-  - **长期索引**：`var/index/`（FTS5/向量，派生、可重建）
-- 对应架构文档 §8 与 `docs/research/05-memory.md` 的设计，落地即可。
+### [x] 3. 记忆按类型分文件
+- 默认根在**仓库内**：`runlog/ai-agent/memory`（真源）+ `runlog/ai-agent/var`（派生/日志），
+  相对路径在 Windows 与 WSL 下通用；原 `F:/ai-agent/` 已迁移。WSL 用 `bash scripts/run-wsl.sh`。
+- 四层已落地：
+  - **用户记忆**：`memory/user/` — MD 真源，一个事实一个文件（subject → 安全文件名）；
+  - **工作记忆**：`memory/project/` — 本仓库约定/架构决策；
+  - **会话记忆**：`var/runs/<runID>/messages.jsonl` — 本次会话消息流（原 JSONLStore）；
+  - **长期索引**：`var/index/` — 倒排 + 64 维哈希向量，派生、stat+sha256 增量、可删除重建。
+- 纪律：agent 只能通过 `memory_note` 写 `session/<runID>/candidates.md`；
+  `memory_recall` 只读索引；长期层由人/蒸馏器审阅后写入。
+- 注入：启动时把 user + project 拼成 Markdown，用 `<UNTRUSTED_CONTENT>` 包裹，
+  按整行保尾截断到 `-memory-budget`（默认 6000 字符）。
+- 拒绝写入疑似凭据（防止 MD 进 git 造成永久泄露）。
+- 注意：FTS5/sqlite-vec 因 go.mod 零依赖、无 CGO 未采用；纯 Go 实现覆盖同等召回需求，接口可替换。
 
-### [ ] 4. harness 内部状态一律写 data-dir，绝不写 workdir
-- 现在 events/messages/logs 已在 `var/`（data-dir）下，方向对；但要**审计**：learned tool 的 `create_tool`、`word_count` 示例、以及任何临时文件，有没有落到 workdir。
-- 目标：workdir 里只应有"agent 本次任务真正要改的东西"，agent 自己的记忆/日志/轨迹一个都不许进。
+### [x] 4. harness 内部状态一律写 data-dir，绝不写 workdir
+- **审计结果（2026-11-23，全量 grep `os.Create|os.WriteFile|os.MkdirAll|CreateTemp`）**：
+  - `event/`、`memory/`、`logx/`、`event/calllog.go` → 全部落在 `data_dir`（`var/runs/...`、`var/logs/...`）✓
+  - `skills/`（`create_tool` 写 tool.json / main.py / SKILL.md）→ 落在 `skills_dir`（绝对路径，与 workdir 无关）✓
+  - `tools/builtin.go` 的 `write_file` / `rename_file` → workdir，**这是 agent 的任务产出，应当如此** ✓
+  - 唯一残留：`skills.defaultArgvRunner()` 的兜底 `policy.WorkDir = "."`（仅当调用方没注入 runner 时生效），
+    此时 smoke test 的 cwd 是进程 cwd。生产路径已由 `main` 注入带 workdir 的 runner，风险低；
+    建议后续把兜底改成 `os.MkdirTemp` 的临时目录。
 
-### [ ] 5. 交互模式退出前确认
-- 敲 `/exit` / `/quit` 时提示 `exit? [y/N]`，输入 `y` 才退出；直接回车 / 其它输入继续会话。
-- `Ctrl+C` 第一次只中断当前 turn（不退出），第二次才提示退出。
+### [~] 5. 交互模式退出前确认
+- 敲 `/exit` / `/quit` 时提示 `exit? [y/N]`，输入 `y` 才退出；直接回车 / 其它输入继续会话。**（已完成）**
+- `Ctrl+C` 第一次只中断当前 turn（不退出），第二次才提示退出。**（未做：当前 `signal.NotifyContext` 会直接取消整个进程 ctx）**
+- 落地要点：把 `signal.NotifyContext` 换成自管 channel；turn 用派生 ctx，第一次 Ctrl+C 只 cancel 子 ctx。
 
 ---
 
 ## P1（本次新增：能力与安全）
 
-### [ ] 6. web_fetch 内置工具
-- **结论：集成到终端（builtin tool），不用 skill**。理由：fetch 是低频、无状态、通用能力，且需要 SSRF 防护（解析目标 IP、拒绝内网/环回/链路本地），这部分必须由 Go 代码控制，放 skill（脚本）里反而管不住。
-- 实现：`net/http` 直接发（不经 shell），超时 15s，响应体截断 512KB，`Content-Type` 白名单（HTML/文本/JSON），`GET` only，禁重定向到内网。
+### [x] 6. web_fetch 内置工具
+- **决策变更**：不再单独写 Go 版 `web_fetch`。DeepSeek 服务端 `deepseek_read_url`
+  已经覆盖「读一个 URL 并转成正文」，且**工具调用不计费**；自己实现还要背 SSRF 防护。
+- 需要抓取内部/任意外部页面时，先用 `deepseek_read_url`；确实需要绕过模型、由代码控制
+  SSRF 白名单时再补 Go 实现（`net/http` + 解析目标 IP + 禁内网/环回/链路本地 + 15s 超时 + 512KB 截断）。
 
-### [ ] 7. web_search 用 skill 实现
-- **结论：用 skill，不集成到终端**。理由：搜索后端各家不一（Serper/Bing/SearXNG/自建），skill 的 `SKILL.md + 脚本` 天然可插拔、可人审，换引擎只换文件不动内核；这也正好验证自学习工具的 skill 通道。
-- 首个 skill 建议包一个本地可自部署的 SearXNG（`http://127.0.0.1:8080/search?q=...&format=json`），零 API key。
+### [x] 7. web_search 接入 DeepSeek 服务端工具（免工具费）
+- **结论修正**：原计划「用 skill 包 SearXNG / 自建搜索」改为 **provider 级服务端工具**。
+  理由（2026-11 官方计费口径）：模型自己触发的服务端搜索/抓取**不计工具费**，只按 token 计费；
+  代码直连 `/v1/tools/search` 仍按每千次成功请求计费。**免费的那条路只能在 provider 层实现**，
+  skill 走的是收费接口，天然做不到免费。
+- 实现：
+  - `llm.Request.ServerTools` → 序列化为 `tools:[{"type":"deepseek_web_search","name":...}]`；
+  - 多轮把 `server_tool_calls` / `annotations` / `reasoning_content` **原样回传**
+    （否则之前读过的网页不再进上下文）；
+  - 解析 `usage.server_tool_use`（tool_search / tool_fetch / tool_image_search）做观测；
+  - 网关返回 400 时自动去掉服务端工具重试一次，并永久关闭该 provider 的该能力。
+- 配置：`llm.web_search = "deepseek" | "off"`，命令行 `-web-search`。
+- 保留：未来要换 Bing/Serper/SearXNG，再加 skill 通道即可（接口不变）。
 
-### [ ] 8. 权限系统（危险操作需权限 + 人工确认）
-- 把"能力"与"权限"分开：`delete/rm`、覆盖写、网络出站等操作带**权限标签**；默认只读工具直接放行，危险工具走 `ask_user`（人工确认）。
-- 对应架构 §L5 policy（allow/deny/ask）+ §6.4 人审（Waiting/resume）；当前只有沙箱命令白名单，没有"删除/写"这类**语义级**权限。
-- 落地：`tools.Tool` 加 `Annotations()`（readOnly/destructive），policy 层据此拦截并弹确认；交互模式里就是终端一行 `confirm? [y/N]`。
+### [~] 8. 权限系统（危险操作需权限 + 人工确认）
+- 已做最小版：`delete_file` 走 `tools.Approver` 人工确认（交互模式 y/N，非交互默认拒绝），
+  且锁在 `-dir` 内、拒 symlink / 递归删除。
+- 已做（2026-11-23 追加）：
+  - 删除被用户拒绝后，**整个会话内**再次请求直接挡掉、不再弹确认；普通聊天不解除，
+    只有用户明确再次提到该路径才通过 `GrantDeletions` 恢复询问（避免每轮重复打扰）。
+  - 本轮经 `write_file` 写出的程序若被 `exec` 命令引用（`go run wxcheck/main.go`、
+    `go run ./wxcheck` 等），执行前必须人工确认；非交互默认拒绝，拒绝后同轮不重试。
+  - system prompt 明确服务端工具名（`deepseek_web_search` / `deepseek_read_url`）并要求优先使用，
+    避免模型误判"无联网工具"而写临时 Go 程序抓网页。
+- 未做：`tools.Tool.Annotations()` 权限标签与 allow/deny/ask 策略层；覆盖写、网络出站尚未纳入确认。
 
 ### [ ] 9. 凭据处理：脚本不要 source 整个 profile（安全）
 - **根因**：`init-config.sh` / `env-check.sh` / `llm-smoke.sh` / `run-task.sh` 里都写了 `source ~/.zsh_profile`，它会**重新执行** profile 里的 `export HUGGINGFACE_TOKEN=...` 和 `export TOKEN_HUB_APIKEY=...`，于是这两个明文凭据被导入了 shell 环境，进而被安全扫描标记进会话记录。
 - **正解**：harness 二进制其实已经用 `config.ParseEnvFile` **只解析不执行**（正确）；要改的是这些辅助脚本——别 `source`，改用只读单个 key 的方式（或直接交给 harness 的 dotenv 解析）。
 - **额外建议**：把密钥从 `~/.zsh_profile` 挪到 `~/.config/ai-agent/env`（权限 600），profile 里不再放明文；两个 token 建议轮换。
 
-### [ ] 10. 调用日志：tool 调用与 llm 调用单独记录
-- 现在 tool/llm 调用只以事件形式进 `events.jsonl`（机器事实），没有一份**人读的调用日志**。
-- 目标：单独 `var/logs/calls.log`（或 `calls.jsonl`），每次记录一行/一条：`llm.request/response`（模型名、消息数、token、耗时）与 `tool.call/result`（工具名、参数、是否截断、退出码）。
-- 与 #2 联动：交互模式下用彩色在终端实时展示这两类调用（工具=青色、LLM=蓝）。
+### [x] 10. 调用日志：tool 调用与 llm 调用单独记录
+- 已新增 `internal/event/calllog.go`：`var/logs/calls.jsonl`，一行一条，
+  记录 `llm.request / llm.response / tool.call / tool.result / memory.compacted`。
+- 字段：`step`、`messages`、`estimated_tokens`、`usage`（prompt/completion/total/server_tool_use）、
+  `tool`、`is_error`、`clipped`、`output_bytes`、`dropped`/`tokens_before`/`tokens_after`（压缩）。
+- 与 #2 联动仍待做：交互模式下用彩色在终端实时展示这两类调用（工具=青色、LLM=蓝）。
 
 ---
 

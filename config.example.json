@@ -5,12 +5,19 @@
     "api_key": "",
     "api_key_env": "TOKEN_HUB_APIKEY",
     "temperature": 0.2,
-    "timeout_seconds": 120
+    "timeout_seconds": 120,
+    "web_search": "deepseek"
   },
   "harness": {
     "max_steps": 16,
-    "max_tokens": 500000,
-    "data_dir": "var",
+    "max_tokens": 2000000,
+    "context_limit": 120000,
+    "compact_at_tokens": 40000,
+    "compact_keep_recent": 10,
+    "tool_result_chars": 6000,
+    "data_dir": "runlog/ai-agent/var",
+    "memory_dir": "runlog/ai-agent/memory",
+    "memory_budget_chars": 6000,
     "skills_dir": "skills"
   }
 }

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zouyilin0911/ai_agent/internal/termio"
 	"github.com/zouyilin0911/zlog"
 )
 
@@ -143,7 +144,8 @@ func Init(dataDir string, verbose bool) error {
 	global.logFile = logFile
 	global.jsonl = jsonlFile
 	global.inited = true
-	zlog.SetOutput(io.MultiWriter(os.Stderr, logFile))
+	// stderr 走着色 writer，logFile 仍是纯文本——ANSI 不能进日志文件。
+	zlog.SetOutput(io.MultiWriter(termio.NewColorWriter(os.Stderr, nil), logFile))
 	if verbose {
 		zlog.SetLevel(zlog.LevelDebug)
 	} else {

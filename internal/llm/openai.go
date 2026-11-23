@@ -10,8 +10,10 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/zouyilin0911/ai_agent/internal/logx"
 	"github.com/zouyilin0911/ai_agent/internal/schema"
 )
 
@@ -30,6 +32,10 @@ type OpenAI struct {
 	Model   string
 	Timeout time.Duration
 	Client  *http.Client
+
+	// serverToolsOff 在网关拒绝服务端工具（400）后置位，避免每次请求都撞一次墙。
+	// 用 int32 + atomic 而不是 atomic.Bool，保持对旧 Go 工具链的兼容。
+	serverToolsOff int32
 }
 
 // NewOpenAI 创建 Provider。baseURL 形如 https://api.deepseek.com/v1。
@@ -60,6 +66,9 @@ func NewOpenAIFromEnv() (*OpenAI, error) {
 // Name 实现 Provider。
 func (*OpenAI) Name() string { return "openai" }
 
+// ServerToolsBanned 报告该 provider 是否已因网关拒绝而关闭服务端工具。
+func (p *OpenAI) ServerToolsBanned() bool { return atomic.LoadInt32(&p.serverToolsOff) != 0 }
+
 func (p *OpenAI) timeout() time.Duration {
 	if p.Timeout > 0 {
 		return p.Timeout
@@ -77,6 +86,10 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 	}
 	if p.Model == "" {
 		return nil, errors.New("llm: model must not be empty")
+	}
+	// 网关一旦拒绝过服务端工具，后续请求直接不再声明，避免每步都浪费一次往返。
+	if len(req.ServerTools) > 0 && atomic.LoadInt32(&p.serverToolsOff) != 0 {
+		req.ServerTools = nil
 	}
 	body, err := p.encodeRequest(req)
 	if err != nil {
@@ -138,6 +151,16 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 			return nil, lastErr
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			// 部分 OpenAI 兼容网关不认识 DeepSeek 的服务端工具声明，会直接 400。
+			// 这种情况下自动降级为「不带服务端工具」重试一次，并永久关闭该 provider 的
+			// 服务端工具，避免把整个 run 拖死。
+			if resp.StatusCode == http.StatusBadRequest && len(req.ServerTools) > 0 && atomic.LoadInt32(&p.serverToolsOff) == 0 {
+				atomic.StoreInt32(&p.serverToolsOff, 1)
+				logx.Warnf(ctx, "llm: gateway rejected server tools (400), retrying without them: %s", truncateBody(data))
+				retry := req
+				retry.ServerTools = nil
+				return p.Chat(ctx, retry)
+			}
 			return nil, fmt.Errorf("llm: server returned status %d: %s", resp.StatusCode, truncateBody(data))
 		}
 		return parseChatResponse(data)
@@ -160,6 +183,12 @@ type openAIMessage struct {
 	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string           `json:"tool_call_id,omitempty"`
 	Name       string           `json:"name,omitempty"`
+
+	// 服务端联网工具原样透传：多轮时必须把 server_tool_calls（含 signature）回传，
+	// 否则之前读过的网页不再进入上下文。
+	ServerToolCalls  json.RawMessage `json:"server_tool_calls,omitempty"`
+	Annotations      json.RawMessage `json:"annotations,omitempty"`
+	ReasoningContent string          `json:"reasoning_content,omitempty"`
 }
 
 type openAIToolCall struct {
@@ -173,9 +202,13 @@ type openAIFunctionCall struct {
 	Arguments string `json:"arguments"`
 }
 
+// openAITool 同时承载两种声明：
+//   - 函数工具：{"type":"function","function":{...}}
+//   - 服务端工具：{"type":"deepseek_web_search","name":"deepseek_web_search"}
 type openAITool struct {
-	Type     string             `json:"type"`
-	Function openAIToolFunction `json:"function"`
+	Type     string              `json:"type"`
+	Name     string              `json:"name,omitempty"`
+	Function *openAIToolFunction `json:"function,omitempty"`
 }
 
 type openAIToolFunction struct {
@@ -188,10 +221,13 @@ func (p *OpenAI) encodeRequest(req Request) ([]byte, error) {
 	messages := make([]openAIMessage, 0, len(req.Messages))
 	for _, msg := range req.Messages {
 		wire := openAIMessage{
-			Role:       string(msg.Role),
-			Content:    msg.Content,
-			ToolCallID: msg.ToolCallID,
-			Name:       msg.Name,
+			Role:             string(msg.Role),
+			Content:          msg.Content,
+			ToolCallID:       msg.ToolCallID,
+			Name:             msg.Name,
+			ServerToolCalls:  msg.ServerToolCalls,
+			Annotations:      msg.Annotations,
+			ReasoningContent: msg.ReasoningContent,
 		}
 		for _, call := range msg.ToolCalls {
 			args := []byte("{}")
@@ -214,7 +250,7 @@ func (p *OpenAI) encodeRequest(req Request) ([]byte, error) {
 		messages = append(messages, wire)
 	}
 
-	tools := make([]openAITool, 0, len(req.Tools))
+	tools := make([]openAITool, 0, len(req.Tools)+len(req.ServerTools))
 	for _, spec := range req.Tools {
 		params := spec.Parameters
 		if len(params) == 0 {
@@ -222,12 +258,19 @@ func (p *OpenAI) encodeRequest(req Request) ([]byte, error) {
 		}
 		tools = append(tools, openAITool{
 			Type: "function",
-			Function: openAIToolFunction{
+			Function: &openAIToolFunction{
 				Name:        spec.Name,
 				Description: spec.Description,
 				Parameters:  params,
 			},
 		})
+	}
+	for _, st := range req.ServerTools {
+		name := st.Name
+		if name == "" {
+			name = st.Type
+		}
+		tools = append(tools, openAITool{Type: st.Type, Name: name})
 	}
 
 	body, err := json.Marshal(openAIRequest{
@@ -249,9 +292,10 @@ type openAIResponse struct {
 		Message openAIMessage `json:"message"`
 	} `json:"choices"`
 	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
+		PromptTokens     int                   `json:"prompt_tokens"`
+		CompletionTokens int                   `json:"completion_tokens"`
+		TotalTokens      int                   `json:"total_tokens"`
+		ServerToolUse    *schema.ServerToolUse `json:"server_tool_use,omitempty"`
 	} `json:"usage"`
 }
 
@@ -265,8 +309,11 @@ func parseChatResponse(data []byte) (*Response, error) {
 	}
 	choice := payload.Choices[0].Message
 	msg := schema.Message{
-		Role:    schema.RoleAssistant,
-		Content: choice.Content,
+		Role:             schema.RoleAssistant,
+		Content:          choice.Content,
+		ServerToolCalls:  choice.ServerToolCalls,
+		Annotations:      choice.Annotations,
+		ReasoningContent: choice.ReasoningContent,
 	}
 	for i, call := range choice.ToolCalls {
 		id := call.ID
@@ -290,6 +337,7 @@ func parseChatResponse(data []byte) (*Response, error) {
 		PromptTokens:     payload.Usage.PromptTokens,
 		CompletionTokens: payload.Usage.CompletionTokens,
 		TotalTokens:      payload.Usage.TotalTokens,
+		ServerToolUse:    payload.Usage.ServerToolUse,
 	}
 	if usage.TotalTokens == 0 {
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens

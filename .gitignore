@@ -1,5 +1,9 @@
 # ---- 运行时数据（机器产生，可整体删除，绝不提交）----
 var/
+# runlog/ 下的 var（日志/索引/会话）与 session 候选都是派生数据；
+# memory/user 与 memory/project 是 Markdown 真源，保留入库。
+runlog/ai-agent/var/
+runlog/ai-agent/memory/session/
 
 # ---- 本地部署密钥（弱密钥仅本机用，不入库）----
 deploy/langfuse/.env
@@ -7,6 +11,9 @@ config.local.json
 
 # ---- 调试产物（临时脚本、LLM 原文轨迹，随时可删）----
 tmp/
+
+# ---- 本地测试沙箱（agent 的 -dir，非项目源码）----
+test_workspace/
 
 # ---- 上游源码副本（175MB+，用 bash scripts/clone-refs.sh 复现）----
 references/
@@ -19,6 +26,7 @@ references/
 /harness
 
 # ---- 编辑器 / 系统 ----
+.workbuddy/
 .idea/
 .vscode/
 .DS_Store

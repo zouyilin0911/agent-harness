@@ -67,11 +67,28 @@ go run ./cmd/harness -task "read main.go, fix the failing test, then run go test
     "api_key": "",
     "api_key_env": "TOKEN_HUB_APIKEY",
     "temperature": 0.2,
-    "timeout_seconds": 120
+    "timeout_seconds": 120,
+    "web_search": "deepseek"
   },
-  "harness": { "max_steps": 12, "max_tokens": 200000, "data_dir": "var", "skills_dir": "skills" }
+  "harness": {
+    "max_steps": 16,
+    "max_tokens": 2000000,
+    "context_limit": 120000,
+    "compact_at_tokens": 40000,
+    "compact_keep_recent": 10,
+    "tool_result_chars": 6000,
+    "data_dir": "runlog/ai-agent/var",
+    "memory_dir": "runlog/ai-agent/memory",
+    "memory_budget_chars": 6000,
+    "skills_dir": "skills"
+  }
 }
 ```
+
+> **两个预算别混用**：`max_tokens` 是整轮 run 的**累计**成本闸（每一步都要重发全量历史，
+> 累计用量通常是单次上下文的十几倍）；`context_limit` 才是**单次请求**的上下文闸，
+> 达到 `compact_at_tokens`（默认 40K）时会自动压缩历史。详见
+> [docs/token-budget.md](docs/token-budget.md)。
 
 ### 方式二：环境变量
 
@@ -94,12 +111,21 @@ export LLM_MODEL=deepseek-chat
 | `-model` | 配置值 | 覆盖模型名 |
 | `-fake` | false | 用脚本化 provider，离线可跑 |
 | `-dir` | `var/sandboxes/demo` | agent 的工作目录（只允许在这里读写） |
-| `-data-dir` | `var` | 运行时数据根目录（事件、日志） |
+| `-data-dir` | `runlog/ai-agent/var` | 运行时数据根目录（事件、日志、派生索引） |
+| `-memory-dir` | `runlog/ai-agent/memory` | Markdown 记忆真源（`user/` `project/` `session/`） |
+| `-memory-budget` | 6000 | 注入 system prompt 的长期记忆字符预算 |
+| `-reindex` | false | 重建 `var/index/` 派生索引后退出 |
+| `-recall` | 空 | 按关键词检索长期记忆后退出 |
 | `-max-steps` | 16 | 最大轮次 |
-| `-max-tokens` | 500000 | token 预算 |
+| `-max-tokens` | 2000000 | 整轮 run 的**累计** token 预算（0 = 不限） |
+| `-context-limit` | 120000 | **单次请求**上下文估算上限（模型窗口闸，超了直接报错） |
+| `-compact-tokens` | 40000 | 单次请求估算超过该值就压缩历史（成本闸） |
+| `-tool-result-chars` | 6000 | 单条工具结果写入 memory 前的裁剪长度 |
+| `-web-search` | `deepseek` | 服务端联网工具：`deepseek`（免费）或 `off` |
 | `-dag` | false | 用 planner 拆任务、并行子 agent、汇总（super agent） |
 | `-interactive` / `-i` | false | 进入交互式对话循环 |
 | `-verbose` | false | 每步事件摘要打到 stderr |
+| `-color` | `auto` | 终端颜色：`auto`（按 TTY / NO_COLOR）/ `always` / `never` |
 
 ---
 
@@ -123,9 +149,43 @@ interactive agent (workdir=... model=deepseek-v4.1-flash)
 bye
 ```
 
-内置命令：`/help`、`/exit`、`/quit`。空行跳过。`Ctrl+C` 或 `Ctrl+D` 退出。
+内置命令：`/help`、`/exit`（会二次确认）、`/quit`。空行跳过。
 
-> 已知限制：交互会话没有上下文压缩，多轮后 token 会一直涨（压缩是 B 档记忆那一项，尚未接）。
+每轮结束都会回显一行当前上下文使用量，例如
+`[context 354/120000 tokens (0.3%) | cumulative 480]`——左边是**本次请求**装了多少，
+右边是整轮 run **累计**花掉多少。非交互模式同样会在总结里打印 `context: ...`。
+
+终端输出默认按 TTY 着色（工具调用青 / LLM 蓝 / 错误红 / 思考灰 / 次要信息暗），
+`NO_COLOR` 或 `-color=never` 可关闭；着色只作用于终端，`app.log` 与 `calls.jsonl` 永远是纯文本。
+
+> 上下文满了会自动压缩：单次请求估算达到 `compact_at_tokens`（默认 40K）就丢弃最老的一段历史、
+> 换成一条摘要，详见 [docs/token-budget.md](docs/token-budget.md)。
+
+---
+
+## 联网搜索（DeepSeek 服务端工具，免费）
+
+`-web-search deepseek`（默认）会在每次请求里声明两个**服务端工具**：
+
+```json
+"tools": [
+  {"type": "deepseek_web_search", "name": "deepseek_web_search"},
+  {"type": "deepseek_read_url",  "name": "deepseek_read_url"}
+]
+```
+
+模型自己决定要不要搜、要不要打开页面，客户端不参与执行。**工具调用本身不计费**
+（2026-11-18 12:00 起，DeepSeek 模型触发的服务端搜索/抓取只按 token 计费）；
+注意这只是免掉工具费——抓回来的正文仍然进上下文、按 token 计费。
+
+对比：代码里直连 `POST /v1/tools/search` 是另一条计费路径，仍按每千次成功请求收费。
+这也是为什么 web_search 做在 provider 层而不是 skill 层。
+
+多轮时 `server_tool_calls` / `annotations` / `reasoning_content` 会被原样回传，
+否则之前读过的网页不再进入上下文。网关若返回 400（不认识服务端工具），
+会自动去掉该声明重试一次并永久降级，不会把 run 拖死。
+
+`-web-search off` 可关闭。
 
 ---
 
@@ -133,16 +193,42 @@ bye
 
 ```
 cmd/ internal/ scripts/ docs/ fixtures/   ← 代码与文档（入 git）
-memory/                                   ← 长期记忆（B 档落地，人可改，入 git）
-var/                                      ← 运行时数据（gitignore，可整删）
-├─ runs/<runID>/events.jsonl              ← 事件日志：唯一事实源，可回放
-├─ runs/<runID>/messages.jsonl            ← 消息快照：便于人读
-└─ logs/app.log · app.jsonl               ← zlog 人读日志 + 结构化镜像
+
+runlog/ai-agent/                          ← 默认根（仓库内，Windows / WSL 通用）
+├─ memory/                                ← 长期记忆真源：人可改，可 diff
+│  ├─ index.md                            ← 可选的人工目录，注入时优先
+│  ├─ user/                               ← 跨项目事实，一个事实一个 MD 文件
+│  ├─ project/                            ← 本仓库约定/架构决策
+│  └─ session/<runID>/candidates.md       ← agent 唯一可写的长期层（候选，不注入）
+└─ var/                                   ← 运行时数据（派生，可整删）
+   ├─ runs/<runID>/events.jsonl           ← 事件日志：唯一事实源，可回放
+   ├─ runs/<runID>/messages.jsonl         ← 会话记忆：本次会话消息流
+   ├─ index/                              ← 长期记忆派生索引（删掉可重建）
+   │  ├─ manifest.json                    ← stat + sha256，增量依据
+   │  ├─ postings.json                    ← 倒排索引
+   │  └─ vectors.json                     ← 64 维哈希词向量
+   └─ logs/app.log · app.jsonl            ← zlog 人读日志 + 结构化镜像
+      logs/calls.jsonl                    ← 调用日志：每个 llm/tool 调用一行
+
 tmp/                                      ← 调试产物（gitignore）
 references/                               ← 上游源码副本（gitignore，175MB）
 ```
 
-规则：`-data-dir` 不得指向 `internal/` 或 `memory/`（启动时会拒绝）。
+规则：`-data-dir` 与 `-memory-dir` 不得互相包含，也不得指向 `internal/`（启动时会拒绝）。
+记忆是真源、运行时数据是派生，两者物理隔离。`memory/user` 与 `memory/project` 入库，
+`var/` 与 `memory/session/` 在 .gitignore 里。
+
+在 WSL 中直接用仓库里的脚本即可（相对路径自动解析到 `/mnt/d/.../runlog/ai-agent/`）：
+
+```bash
+bash scripts/run-wsl.sh -interactive     # WSL 终端里执行
+bash scripts/run-wsl.sh -reindex
+bash scripts/run-wsl.sh -fake -task "list files and finish"
+```
+
+> 派生索引用纯 Go 的倒排 + 哈希向量实现（当前 go.mod 零第三方依赖、无 CGO）。
+> 若将来要换 sqlite FTS5 / sqlite-vec，只需替换 `internal/memory/index.go` 的内部实现，
+> `Rebuild` / `Recall` 接口不变，MD 真源不受影响。
 
 ---
 
@@ -151,13 +237,13 @@ references/                               ← 上游源码副本（gitignore，1
 | Kind | 含义 |
 | --- | --- |
 | `run.started` | 一次 run 开始（task / model / 预算） |
-| `llm.request` | 即将调用模型（步号、消息数、工具数） |
-| `llm.response` | 模型返回（内容长度、tool_calls 数、usage） |
+| `llm.request` | 即将调用模型（步号、消息数、工具数、估算 token） |
+| `llm.response` | 模型返回（内容长度、tool_calls 数、usage、累计 token） |
 | `tool.call` | 工具调用（名字、参数、call_id） |
-| `tool.result` | 工具结果（内容、是否错误、是否截断） |
-| `context.condensed` | 上下文被压缩（B 档启用） |
+| `tool.result` | 工具结果（内容、是否错误、是否截断、是否入库前裁剪） |
+| `memory.compacted` | 历史被压缩（丢弃条数、压缩前后 token） |
 | `run.finished` | 正常结束（含摘要与统计） |
-| `run.error` | 异常结束（超步数 / 卡死 / 取消 / 超预算） |
+| `run.error` | 异常结束（超步数 / 卡死 / 取消 / 超预算 / 超上下文） |
 
 `seq` 在同一个 run 内从 1 连续递增，`event.Replay` 会校验连续性。
 
@@ -174,7 +260,7 @@ references/                               ← 上游源码副本（gitignore，1
 | `internal/loop` | ReAct 循环：工具分发、卡死检测、预算、取消 |
 | `internal/memory` | 消息存储（内存 / JSONL） |
 | `internal/sandbox` | 命令执行：白名单、元字符拦截、超时、进程组强杀 |
-| `internal/tools` | 工具注册表与内置工具（read_file / write_file / list_dir / exec / finish） |
+| `internal/tools` | 工具注册表与内置工具（read_file / write_file / list_dir / rename_file / delete_file / exec / finish）；危险工具需 Approver |
 | `cmd/harness` | 命令行入口 |
 
 ---
@@ -184,6 +270,13 @@ references/                               ← 上游源码副本（gitignore，1
 - 沙箱是**本机进程 + 白名单 + 元字符拦截**，不是容器隔离。不可信代码不要交给它。
 - 命令只允许单条简单命令（禁止 `; & | < > $ \` ( ) { }` 与换行），需要写文件请用 `write_file`。
 - 文件工具限制在工作目录内，`..` 与绝对路径逃逸会被拒绝。
+- **删除需要人工确认**：`delete_file` 只允许删 `-dir` 内的文件 / 空目录，拒绝 symlink 与递归删除；
+  交互模式里弹 `delete xxx? [y/N]`，非交互 run 没有确认通道，**一律拒绝**（fail closed）。
+  被拒绝过的路径在**整个会话内持续有效**：agent 再请求时直接挡掉且不再弹确认，
+  不会每轮拿同一个文件来烦用户；只有用户自己明确再次提到该路径才恢复询问。
+- **运行 agent 自己写出的程序需要确认**：本轮经 `write_file` 写出的文件，若被执行命令引用
+  （`go run wxcheck/main.go`、`go run ./wxcheck` 等），会弹 `execute self-written program: ...? [y/N]`；
+  非交互 run 没有确认通道时一律拒绝。拒绝后同轮不再重试，下一轮需重新写出并重新确认。
 - `zlog.Fatal` 在整个 harness 内禁用（它会 `os.Exit(1)`）。
 
 ---
@@ -206,11 +299,11 @@ go run ./cmd/harness -fake -task "..." -learn     # -learn 才会暴露 create_t
 
 ## 下一步（B 档，尚未实现）
 
-1. DAG 任务板：并行子 agent + 依赖 + fan-in（设计见架构文档第 7 章）
-2. 记忆：Markdown 真源 + 派生索引
-3. 上下文压缩与断点恢复
-4. 沙箱切 microsandbox / Docker
-5. 可观测：Langfuse（OTLP）接入
+1. 断点恢复：事件回放 + checkpoint
+2. 沙箱切 microsandbox / Docker
+3. 可观测：Langfuse（OTLP）接入
+4. 交互模式彩色输出（工具=青色 / LLM=蓝 / 错误=红 / reasoning=灰）
+5. 蒸馏器：把 `session/*/candidates.md` 审阅后提炼进 `user/` / `project/`（目前靠人工编辑 MD）
 
 ---
 

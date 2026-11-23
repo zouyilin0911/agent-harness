@@ -40,13 +40,35 @@ type Message struct {
 	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string     `json:"tool_call_id,omitempty"`
 	Name       string     `json:"name,omitempty"`
+
+	// 以下是服务端联网工具（DeepSeek web tools）的原样透传字段。
+	//
+	// 官方要求多轮对话时把 assistant 的 server_tool_calls 连同 signature 原样回传，
+	// 否则之前读过的网页不再进入上下文。这里用 RawMessage 保留原始结构，
+	// 避免在 schema 里复刻一份随时会变的协议。
+	ServerToolCalls  json.RawMessage `json:"server_tool_calls,omitempty"`
+	Annotations      json.RawMessage `json:"annotations,omitempty"`
+	ReasoningContent string          `json:"reasoning_content,omitempty"`
+}
+
+// ServerToolUse 是服务端工具调用次数（工具本身不计费，只用于观测）。
+type ServerToolUse struct {
+	ToolSearch      int `json:"tool_search,omitempty"`
+	ToolFetch       int `json:"tool_fetch,omitempty"`
+	ToolImageSearch int `json:"tool_image_search,omitempty"`
+}
+
+// Count 返回服务端工具调用总次数。
+func (s ServerToolUse) Count() int {
+	return s.ToolSearch + s.ToolFetch + s.ToolImageSearch
 }
 
 // Usage 是 token 用量。
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens     int            `json:"prompt_tokens"`
+	CompletionTokens int            `json:"completion_tokens"`
+	TotalTokens      int            `json:"total_tokens"`
+	ServerToolUse    *ServerToolUse `json:"server_tool_use,omitempty"`
 }
 
 // Add 累加用量。
@@ -54,6 +76,14 @@ func (u *Usage) Add(other Usage) {
 	u.PromptTokens += other.PromptTokens
 	u.CompletionTokens += other.CompletionTokens
 	u.TotalTokens += other.TotalTokens
+	if other.ServerToolUse != nil {
+		if u.ServerToolUse == nil {
+			u.ServerToolUse = &ServerToolUse{}
+		}
+		u.ServerToolUse.ToolSearch += other.ServerToolUse.ToolSearch
+		u.ServerToolUse.ToolFetch += other.ServerToolUse.ToolFetch
+		u.ServerToolUse.ToolImageSearch += other.ServerToolUse.ToolImageSearch
+	}
 }
 
 // ToolSpec 是暴露给 LLM 的工具声明。
@@ -74,6 +104,9 @@ const (
 	KindLLMResponse EventKind = "llm.response"
 	KindToolCall    EventKind = "tool.call"
 	KindToolResult  EventKind = "tool.result"
+
+	// KindMemoryCompacted 表示历史被压缩（窗口切分 + 摘要），用于观测压缩前后的 token。
+	KindMemoryCompacted EventKind = "memory.compacted"
 
 	KindTaskReady     EventKind = "task.ready"
 	KindTaskStarted   EventKind = "task.started"

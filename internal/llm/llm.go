@@ -9,10 +9,31 @@ import (
 	"github.com/zouyilin0911/ai_agent/internal/schema"
 )
 
+// ServerTool 是「服务端执行」的工具声明：模型自己决定何时调用，
+// 调用过程与结果都在服务端完成，客户端只拿到最终回答与引用。
+//
+// DeepSeek 的联网工具走这条路时才免收工具调用费（自 2026-11-18 12:00 起，
+// 模型触发的服务端搜索/抓取不计费，只按 token 计费）；直接请求
+// /v1/tools/search 仍按次收费。这也是 web_search 选择内建而非 skill 的原因。
+type ServerTool struct {
+	Type string
+	Name string
+}
+
+// DeepSeekWebSearch 返回 DeepSeek 服务端联网工具的声明：
+// 文字搜索 + 网页阅读。是否真的联网由模型判断（tool_choice 不能强制指定）。
+func DeepSeekWebSearch() []ServerTool {
+	return []ServerTool{
+		{Type: "deepseek_web_search", Name: "deepseek_web_search"},
+		{Type: "deepseek_read_url", Name: "deepseek_read_url"},
+	}
+}
+
 // Request 是一次模型调用请求。
 type Request struct {
 	Messages    []schema.Message
 	Tools       []schema.ToolSpec
+	ServerTools []ServerTool
 	Temperature float64
 	MaxTokens   int
 }

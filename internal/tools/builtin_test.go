@@ -6,7 +6,145 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zouyilin0911/ai_agent/internal/sandbox"
 )
+
+type recordingRunner struct{ calls []string }
+
+func (r *recordingRunner) Run(_ context.Context, command string) (sandbox.Result, error) {
+	r.calls = append(r.calls, command)
+	return sandbox.Result{Command: command, Stdout: "ok"}, nil
+}
+
+func resetAll(set []Tool) {
+	for _, tool := range set {
+		if r, ok := tool.(Resettable); ok {
+			r.Reset()
+		}
+	}
+}
+
+func TestExecSelfWrittenProgramRequiresConfirmation(t *testing.T) {
+	root := t.TempDir()
+	runner := &recordingRunner{}
+	set := NewBuiltinSet(root, runner)
+	var writeTool, execTool Tool
+	for _, tool := range set {
+		switch tool.Name() {
+		case "write_file":
+			writeTool = tool
+		case "exec":
+			execTool = tool
+		}
+	}
+
+	// agent 写出一个 Go 程序。
+	res := writeTool.Execute(context.Background(), map[string]any{
+		"path": "wxcheck/main.go", "content": "package main",
+	})
+	if res.IsError {
+		t.Fatalf("write_file failed: %s", res.Content)
+	}
+
+	args := map[string]any{"command": "go run wxcheck/main.go"}
+
+	// 1. 非交互：没有 approver，默认拒绝，且 runner 完全没被调用。
+	res = execTool.Execute(context.Background(), args)
+	if !res.IsError || !strings.Contains(res.Content, "no approver") {
+		t.Fatalf("expected fail-closed without approver, got %+v", res)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("runner must not execute without approval, calls=%v", runner.calls)
+	}
+
+	// 2. 交互拒绝：弹一次确认，不执行；同轮重试直接挡掉，不再打扰用户。
+	prompts := 0
+	ctxDeny := WithApprover(context.Background(), func(string) bool { prompts++; return false })
+	res = execTool.Execute(ctxDeny, args)
+	if !res.IsError || !strings.Contains(res.Content, "declined") {
+		t.Fatalf("expected decline, got %+v", res)
+	}
+	if prompts != 1 || len(runner.calls) != 0 {
+		t.Fatalf("prompts=%d calls=%v", prompts, runner.calls)
+	}
+	res = execTool.Execute(ctxDeny, args)
+	if !res.IsError || !strings.Contains(res.Content, "already declined") || prompts != 1 {
+		t.Fatalf("expected no-retry, prompts=%d res=%+v", prompts, res)
+	}
+
+	// 3. 同轮拒绝后，即使换个"总是批准"的 approver 也不放行——拒绝是硬状态。
+	ctxOK := WithApprover(context.Background(), func(string) bool { return true })
+	res = execTool.Execute(ctxOK, args)
+	if !res.IsError || len(runner.calls) != 0 {
+		t.Fatalf("declined command must stay blocked, calls=%v res=%+v", runner.calls, res)
+	}
+
+	// 4. 下一轮重置后，重新写出的程序仍需重新确认，批准后才执行。
+	resetAll(set)
+	res = writeTool.Execute(context.Background(), map[string]any{
+		"path": "wxcheck/main.go", "content": "package main",
+	})
+	if res.IsError {
+		t.Fatalf("rewrite failed: %s", res.Content)
+	}
+	res = execTool.Execute(ctxDeny, args)
+	if prompts != 2 || !res.IsError {
+		t.Fatalf("after reset expected a fresh confirmation, prompts=%d res=%+v", prompts, res)
+	}
+	resetAll(set)
+	res = writeTool.Execute(context.Background(), map[string]any{
+		"path": "wxcheck/main.go", "content": "package main",
+	})
+	res = execTool.Execute(ctxOK, args)
+	if res.IsError || len(runner.calls) != 1 {
+		t.Fatalf("approved exec should run once, calls=%v res=%+v", runner.calls, res)
+	}
+}
+
+func TestExecUnrelatedCommandNeedsNoConfirmation(t *testing.T) {
+	root := t.TempDir()
+	runner := &recordingRunner{}
+	set := NewBuiltinSet(root, runner)
+	var execTool Tool
+	for _, tool := range set {
+		if tool.Name() == "exec" {
+			execTool = tool
+		}
+	}
+	ctx := context.Background()
+	res := execTool.Execute(ctx, map[string]any{"command": "go version"})
+	if res.IsError || len(runner.calls) != 1 {
+		t.Fatalf("unrelated command should run freely, calls=%v res=%+v", runner.calls, res)
+	}
+}
+
+func TestExecSelfWrittenProgramDirFormAlsoNeedsConfirmation(t *testing.T) {
+	root := t.TempDir()
+	runner := &recordingRunner{}
+	set := NewBuiltinSet(root, runner)
+	var writeTool, execTool Tool
+	for _, tool := range set {
+		switch tool.Name() {
+		case "write_file":
+			writeTool = tool
+		case "exec":
+			execTool = tool
+		}
+	}
+	writeTool.Execute(context.Background(), map[string]any{
+		"path": "wxcheck/main.go", "content": "package main",
+	})
+
+	// 换成目录形式调用，仍应识别为本轮写出的程序。
+	res := execTool.Execute(context.Background(), map[string]any{"command": "go run ./wxcheck"})
+	if !res.IsError || !strings.Contains(res.Content, "self-written") {
+		t.Fatalf("dir form should be guarded, got %+v", res)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("runner must not execute, calls=%v", runner.calls)
+	}
+}
 
 func TestPathEscapeRejected(t *testing.T) {
 	root := t.TempDir()

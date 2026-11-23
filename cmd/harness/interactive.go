@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/zouyilin0911/ai_agent/internal/termio"
+	"github.com/zouyilin0911/ai_agent/internal/tools"
 )
 
 const interactiveHelp = `commands:
@@ -15,6 +18,27 @@ anything else is sent to the agent as a task. conversation history is kept for t
 
 // turnFunc 执行一轮对话：输入一行文本，返回 agent 的输出（或错误）。
 type turnFunc func(ctx context.Context, line string) (string, error)
+
+// approvalFunc 向用户确认一次危险操作，返回是否允许。
+type approvalFunc func(prompt string) bool
+
+// confirmApproval 复用 REPL 的同一个 scanner 读确认，避免两个 reader 争抢 stdin。
+func confirmApproval(scanner *bufio.Scanner, stdout io.Writer) approvalFunc {
+	return func(prompt string) bool {
+		fmt.Fprintf(stdout, "%s [y/N] ", termio.Warn(prompt))
+		if !scanner.Scan() {
+			// EOF 视为拒绝（危险操作不应在管道场景下默认放行）。
+			fmt.Fprintln(stdout, "denied (no input)")
+			return false
+		}
+		ans := strings.ToLower(strings.TrimSpace(scanner.Text()))
+		ok := ans == "y" || ans == "yes"
+		if !ok {
+			fmt.Fprintln(stdout, termio.Error("denied"))
+		}
+		return ok
+	}
+}
 
 // runInteractive 运行交互式对话循环。stdin 一行一行读，stdout 输出结果。
 // 历史由调用方（engine 的 memory）维护，这里只负责读写循环。
@@ -51,15 +75,25 @@ func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout 
 			continue
 		}
 
-		out, err := turn(ctx, line)
+		// 危险操作（如 delete_file）走同一个 scanner 做人工确认；
+		// 非交互 run 不调用本函数，因此没有 Approver，默认拒绝。
+		turnCtx := tools.WithApprover(ctx, tools.Approver(confirmApproval(scanner, stdout)))
+		out, err := turn(turnCtx, line)
 		if err != nil {
-			fmt.Fprintf(stdout, "error: %v\n", err)
+			fmt.Fprintf(stdout, "error: %v\n", termio.Error(err.Error()))
 			continue
 		}
 		if strings.TrimSpace(out) == "" {
 			out = "(no output)"
 		}
-		fmt.Fprintln(stdout, out)
+		// 上下文用量那一行用暗色，输出正文保持普通色。
+		lines := strings.Split(out, "\n")
+		for i, ln := range lines {
+			if strings.HasPrefix(ln, "[context ") {
+				lines[i] = termio.Dim(ln)
+			}
+		}
+		fmt.Fprintln(stdout, strings.Join(lines, "\n"))
 	}
 }
 

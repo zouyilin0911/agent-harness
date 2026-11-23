@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/zouyilin0911/ai_agent/internal/schema"
 	"github.com/zouyilin0911/ai_agent/internal/skills"
 	"github.com/zouyilin0911/ai_agent/internal/sub"
+	"github.com/zouyilin0911/ai_agent/internal/termio"
 	"github.com/zouyilin0911/ai_agent/internal/tools"
 )
 
@@ -36,6 +38,10 @@ func run() int {
 		fake          bool
 		workDir       string
 		dataDir       string
+		memoryDir     string
+		memoryBudget  int
+		reindex       bool
+		recall        string
 		skillsDir     string
 		configPath    string
 		envFile       string
@@ -47,12 +53,21 @@ func run() int {
 		maxParallel   int
 		maxSteps      int
 		maxTokens     int
+		contextLimit  int
+		compactTokens int
+		toolResultLen int
+		webSearch     string
+		colorMode     string
 		verbose       bool
 	)
 	flag.StringVar(&task, "task", "", "required task description")
 	flag.BoolVar(&fake, "fake", false, "use the offline fake provider")
 	flag.StringVar(&workDir, "dir", "var/sandboxes/demo", "agent working directory")
-	flag.StringVar(&dataDir, "data-dir", "var", "runtime data directory")
+	flag.StringVar(&dataDir, "data-dir", "var", "runtime data directory (events, logs, derived index)")
+	flag.StringVar(&memoryDir, "memory-dir", "memory", "Markdown memory root (user/, project/, session/)")
+	flag.IntVar(&memoryBudget, "memory-budget", 0, "char budget for injected long-term memory (0 = config/default)")
+	flag.BoolVar(&reindex, "reindex", false, "rebuild the derived memory index and exit")
+	flag.StringVar(&recall, "recall", "", "search long-term memory and exit")
 	flag.StringVar(&skillsDir, "skills-dir", "skills", "learned tools directory")
 	flag.StringVar(&configPath, "config", "", "path to config.json")
 	flag.StringVar(&envFile, "env-file", "", "extra dotenv file to read the API key from")
@@ -63,10 +78,27 @@ func run() int {
 	flag.BoolVar(&interactive, "interactive", false, "enter an interactive chat loop")
 	flag.BoolVar(&interactive, "i", false, "alias for -interactive")
 	flag.IntVar(&maxParallel, "max-parallel", 4, "maximum parallel DAG tasks")
-	flag.IntVar(&maxSteps, "max-steps", 16, "maximum agent steps")
-	flag.IntVar(&maxTokens, "max-tokens", 500000, "maximum cumulative tokens")
+	flag.IntVar(&maxSteps, "max-steps", 0, "maximum agent steps (0 = config/default)")
+	flag.IntVar(&maxTokens, "max-tokens", 0, "cumulative token budget for the whole run, 0 = unlimited")
+	flag.IntVar(&contextLimit, "context-limit", 0, "per-request context token limit (0 = config/default)")
+	flag.IntVar(&compactTokens, "compact-tokens", 0, "compact history once a request would exceed this many tokens (0 = config/default)")
+	flag.IntVar(&toolResultLen, "tool-result-chars", 0, "clip a single tool result before storing it (0 = config/default)")
+	flag.StringVar(&webSearch, "web-search", "", "server-side web search: deepseek|off (default from config)")
+	flag.StringVar(&colorMode, "color", "auto", "terminal colors: auto|always|never (auto respects TTY and NO_COLOR)")
 	flag.BoolVar(&verbose, "verbose", false, "print one-line event summaries to stderr")
 	flag.Parse()
+
+	switch strings.ToLower(colorMode) {
+	case "auto":
+		// termio 已按 TTY / NO_COLOR 自动判断
+	case "always":
+		termio.SetEnabled(true)
+	case "never":
+		termio.SetEnabled(false)
+	default:
+		fmt.Fprintf(os.Stderr, "invalid -color %q: use auto, always or never\n", colorMode)
+		return 2
+	}
 
 	explicit := make(map[string]bool)
 	flag.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
@@ -87,8 +119,26 @@ func run() int {
 	if explicit["max-tokens"] {
 		override.Harness.MaxTokens = maxTokens
 	}
+	if explicit["context-limit"] {
+		override.Harness.ContextLimit = contextLimit
+	}
+	if explicit["compact-tokens"] {
+		override.Harness.CompactAtTokens = compactTokens
+	}
+	if explicit["tool-result-chars"] {
+		override.Harness.ToolResultChars = toolResultLen
+	}
+	if explicit["web-search"] {
+		override.LLM.WebSearch = webSearch
+	}
 	if explicit["data-dir"] {
 		override.Harness.DataDir = dataDir
+	}
+	if explicit["memory-dir"] {
+		override.Harness.MemoryDir = memoryDir
+	}
+	if explicit["memory-budget"] {
+		override.Harness.MemoryBudgetChars = memoryBudget
 	}
 	if explicit["skills-dir"] {
 		override.Harness.SkillsDir = skillsDir
@@ -96,10 +146,15 @@ func run() int {
 	cfg = config.Merge(cfg, override)
 	maxSteps = cfg.Harness.MaxSteps
 	maxTokens = cfg.Harness.MaxTokens
+	contextLimit = cfg.Harness.ContextLimit
+	compactTokens = cfg.Harness.CompactAtTokens
+	toolResultLen = cfg.Harness.ToolResultChars
 	dataDir = cfg.Harness.DataDir
+	memoryDir = cfg.Harness.MemoryDir
+	memoryBudget = cfg.Harness.MemoryBudgetChars
 	skillsDir = cfg.Harness.SkillsDir
 
-	if strings.TrimSpace(task) == "" && !interactive && !dagDemo {
+	if strings.TrimSpace(task) == "" && !interactive && !dagDemo && !reindex && recall == "" {
 		fmt.Fprintln(os.Stderr, "task is required (or use -interactive / -i)")
 		return 1
 	}
@@ -107,6 +162,11 @@ func run() int {
 	resolvedDataDir, err := resolveDataDir(dataDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "invalid data-dir: %v\n", err)
+		return 1
+	}
+	resolvedMemoryDir, err := resolveMemoryDir(memoryDir, resolvedDataDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid memory-dir: %v\n", err)
 		return 1
 	}
 	resolvedWorkDir, err := filepath.Abs(workDir)
@@ -130,6 +190,42 @@ func run() int {
 	}
 	defer logx.Close()
 
+	factStore, err := memory.NewFactStore(resolvedMemoryDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "init memory store failed: %v\n", err)
+		return 1
+	}
+	memIndex, err := memory.NewIndex(resolvedDataDir, resolvedMemoryDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "init memory index failed: %v\n", err)
+		return 1
+	}
+	indexStats, err := memIndex.Rebuild(context.Background(), reindex)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "rebuild memory index failed: %v\n", err)
+		return 1
+	}
+	if reindex {
+		fmt.Printf("index rebuilt: %s\n", memIndex.Dir())
+		fmt.Printf("scanned=%d added=%d updated=%d unchanged=%d removed=%d forced=%t\n",
+			indexStats.Scanned, indexStats.Added, indexStats.Updated, indexStats.Unchanged, indexStats.Removed, indexStats.Forced)
+		return 0
+	}
+	if recall != "" {
+		hits, err := memIndex.Recall(context.Background(), recall, 10)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "recall failed: %v\n", err)
+			return 1
+		}
+		if len(hits) == 0 {
+			fmt.Println("no matching long-term memory")
+		}
+		for i, hit := range hits {
+			fmt.Printf("%d. [%s/%s] %s (score %.2f)\n   %s\n", i+1, hit.Kind, hit.Subject, hit.Path, hit.Score, hit.Snippet)
+		}
+		return 0
+	}
+
 	runID := newRunID()
 	logCtx := logx.With(context.Background(), "run_id", runID, "agent_id", "main")
 	apiKey, keySource := cfg.ResolveAPIKeyWithFiles(envFileCandidates(envFile)...)
@@ -142,6 +238,13 @@ func run() int {
 	}
 	bus := event.NewBus()
 	bus.AddSink(eventSink)
+	callsPath := filepath.Join(resolvedDataDir, "logs", "calls.jsonl")
+	callsSink, err := event.NewCallLogSink(callsPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "init call log sink failed: %v\n", err)
+		return 1
+	}
+	bus.AddSink(callsSink)
 	if verbose {
 		bus.AddSink(&verboseSink{})
 	}
@@ -169,6 +272,14 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "init provider failed: %v\n", err)
 		return 1
 	}
+	serverTools, err := resolveServerTools(cfg.LLM.WebSearch, fake)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid web-search config: %v\n", err)
+		return 1
+	}
+	if len(serverTools) > 0 {
+		logx.Infof(logCtx, "server-side web tools enabled: deepseek_web_search + deepseek_read_url (tool calls are free, only tokens are billed)")
+	}
 
 	policy := sandbox.DefaultPolicy()
 	policy.WorkDir = resolvedWorkDir
@@ -177,8 +288,9 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "init sandbox failed: %v\n", err)
 		return 1
 	}
+	builtins := tools.NewBuiltinSet(resolvedWorkDir, runner)
 	registry := tools.NewRegistry()
-	for _, tool := range tools.NewBuiltinSet(resolvedWorkDir, runner) {
+	for _, tool := range builtins {
 		if err := registry.Register(tool); err != nil {
 			fmt.Fprintf(os.Stderr, "register tool failed: %v\n", err)
 			return 1
@@ -219,19 +331,42 @@ func run() int {
 		return 0
 	}
 
-	systemPrompt := fmt.Sprintf("you are a minimal ai agent harness running in %s. use the provided tools to complete the task; when finished, call finish with a concise summary. all file paths are relative to the working directory and must not escape it.", resolvedWorkDir)
+	systemPrompt := fmt.Sprintf("you are a minimal ai agent harness running in %s. use the provided tools to complete the task; when finished, call finish with a concise summary. all file paths are relative to the working directory and must not escape it.%s", resolvedWorkDir, networkGuidance(serverTools))
+	memorySnapshot, err := factStore.Snapshot(context.Background(), memoryBudget)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "load memory snapshot failed: %v\n", err)
+		return 1
+	}
+	if memorySnapshot != "" {
+		systemPrompt += "\n\n" + memorySnapshot
+	}
+	logx.Infof(logCtx, "memory: root=%s data_index=%s injected_chars=%d index_scanned=%d",
+		factStore.Root(), memIndex.Dir(), len(memorySnapshot), indexStats.Scanned)
+	if err := registry.Register(tools.NewMemoryNoteTool(factStore, runID)); err != nil {
+		fmt.Fprintf(os.Stderr, "register memory_note failed: %v\n", err)
+		return 1
+	}
+	if err := registry.Register(tools.NewMemoryRecallTool(memIndex)); err != nil {
+		fmt.Fprintf(os.Stderr, "register memory_recall failed: %v\n", err)
+		return 1
+	}
 	engine, err := loop.New(loop.Options{
-		RunID:        runID,
-		AgentID:      "main",
-		Model:        model,
-		SystemPrompt: systemPrompt,
-		Provider:     provider,
-		Tools:        registry,
-		Memory:       store,
-		Bus:          bus,
-		MaxSteps:     maxSteps,
-		MaxTokens:    maxTokens,
-		Temperature:  cfg.LLM.Temperature,
+		RunID:             runID,
+		AgentID:           "main",
+		Model:             model,
+		SystemPrompt:      systemPrompt,
+		Provider:          provider,
+		Tools:             registry,
+		Memory:            store,
+		Bus:               bus,
+		MaxSteps:          maxSteps,
+		MaxTokens:         maxTokens,
+		ContextLimit:      contextLimit,
+		CompactAtTokens:   compactTokens,
+		CompactKeepRecent: cfg.Harness.CompactKeepRecent,
+		ToolResultChars:   toolResultLen,
+		ServerTools:       serverTools,
+		Temperature:       cfg.LLM.Temperature,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init engine failed: %v\n", err)
@@ -256,7 +391,7 @@ func run() int {
 			roleName = "generalist"
 		}
 		childID := sub.NextAgentID("main")
-		childPrompt := fmt.Sprintf("you are a sub-agent with role %s running in %s. you have an isolated context; use the provided tools, then call finish with a concise summary. all file paths are relative to the working directory and must not escape it.", roleName, resolvedWorkDir)
+		childPrompt := fmt.Sprintf("you are a sub-agent with role %s running in %s. you have an isolated context; use the provided tools, then call finish with a concise summary. all file paths are relative to the working directory and must not escape it.%s", roleName, resolvedWorkDir, networkGuidance(serverTools))
 		emitAgentEvent := func(kind schema.EventKind, data map[string]any) {
 			if err := bus.Emit(schema.Event{
 				RunID:   runID,
@@ -276,16 +411,21 @@ func run() int {
 		})
 		childTools := registry.Without(tools.SpawnAgentToolName)
 		childResult := sub.Run(spawnCtx, sub.Config{
-			RunID:         runID,
-			ParentAgentID: "main",
-			AgentID:       childID,
-			SystemPrompt:  childPrompt,
-			Provider:      provider,
-			Bus:           bus,
-			Tools:         childTools,
-			Temperature:   cfg.LLM.Temperature,
-			MaxSteps:      steps,
-			MaxTokens:     childTokens,
+			RunID:             runID,
+			ParentAgentID:     "main",
+			AgentID:           childID,
+			SystemPrompt:      childPrompt,
+			Provider:          provider,
+			Bus:               bus,
+			Tools:             childTools,
+			Temperature:       cfg.LLM.Temperature,
+			MaxSteps:          steps,
+			MaxTokens:         childTokens,
+			ContextLimit:      contextLimit,
+			CompactAtTokens:   compactTokens,
+			CompactKeepRecent: cfg.Harness.CompactKeepRecent,
+			ToolResultChars:   toolResultLen,
+			ServerTools:       serverTools,
 		}, spawnTask)
 
 		finishedData := map[string]any{
@@ -311,10 +451,13 @@ func run() int {
 		return 1
 	}
 
-	logx.Infof(logCtx, "harness starting: model=%s workdir=%s max_steps=%d max_tokens=%d", model, resolvedWorkDir, maxSteps, maxTokens)
+	logx.Infof(logCtx, "harness starting: model=%s workdir=%s max_steps=%d max_tokens=%d context_limit=%d compact_at=%d",
+		model, resolvedWorkDir, maxSteps, maxTokens, contextLimit, compactTokens)
 
 	if interactive {
 		err := runInteractive(ctx, func(ctx context.Context, line string) (string, error) {
+			resetTurnTools(builtins)       // 只重置本轮状态（write_file/exec 关联）
+			grantDeletions(builtins, line) // 用户明确再提路径才解除会话级删除拒绝
 			result, runErr := engine.Run(ctx, line)
 			if runErr != nil {
 				return "", runErr
@@ -322,7 +465,10 @@ func run() int {
 			if result == nil {
 				return "", fmt.Errorf("agent returned no result")
 			}
-			return result.Output, nil
+			// 每一轮结束都回显一行当前上下文使用量。
+			footer := fmt.Sprintf("\n[context %d/%d tokens (%.1f%%) | cumulative %d]",
+				result.ContextTokens, result.ContextLimit, result.ContextPercent(), result.Usage.TotalTokens)
+			return strings.TrimRight(result.Output, "\n") + footer, nil
 		}, os.Stdin, os.Stdout, resolvedWorkDir, model)
 		if err != nil {
 			logx.Errorf(logCtx, "interactive failed: %v", err)
@@ -347,6 +493,32 @@ func run() int {
 func newRunID() string {
 	now := time.Now().UTC()
 	return fmt.Sprintf("%s-%06d", now.Format("20060102-150405"), now.UnixNano()%1000000)
+}
+
+// resolveMemoryDir 校验记忆根目录：不得落在 data-dir 或内部代码目录里。
+// 记忆是"真源"，运行时数据是"派生"，两者物理隔离，避免互相覆盖。
+func resolveMemoryDir(raw, dataDir string) (string, error) {
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", fmt.Errorf("resolve path failed: %w", err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("get working directory failed: %w", err)
+	}
+	for _, name := range []string{"internal"} {
+		forbidden := filepath.Join(cwd, name)
+		if abs == forbidden || strings.HasPrefix(abs, forbidden+string(os.PathSeparator)) {
+			return "", fmt.Errorf("memory-dir must not be inside %s/", name)
+		}
+	}
+	if abs == dataDir || strings.HasPrefix(abs, dataDir+string(os.PathSeparator)) {
+		return "", errors.New("memory-dir must not be inside data-dir (truth source vs derived data)")
+	}
+	if dataDir == abs || strings.HasPrefix(dataDir, abs+string(os.PathSeparator)) {
+		return "", errors.New("data-dir must not be inside memory-dir (truth source vs derived data)")
+	}
+	return abs, nil
 }
 
 func resolveDataDir(raw string) (string, error) {
@@ -383,6 +555,53 @@ func buildProvider(fake bool, cfg config.Config, apiKey string) (llm.Provider, s
 	return provider, provider.Model, nil
 }
 
+// resolveServerTools 把配置里的 web_search 模式翻译成 provider 需要的服务端工具声明。
+//
+// 只有走服务端工具（模型自己决定搜不搜）时 DeepSeek 才免收工具调用费；
+// 直连 /v1/tools/search 仍按次计费，所以这里默认用 deepseek 模式。
+func resolveServerTools(mode string, fake bool) ([]llm.ServerTool, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "deepseek", "server", "on", "true":
+		if fake {
+			return nil, nil
+		}
+		return llm.DeepSeekWebSearch(), nil
+	case "off", "none", "disabled", "false":
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("unknown web-search mode %q: use deepseek or off", mode)
+	}
+}
+
+// networkGuidance 把服务端搜索工具的可用性明确写进 system prompt。
+// 之前模型误判"没有联网工具"，改而写临时 Go 程序抓网页，既浪费步骤又留下待清理文件。
+func networkGuidance(serverTools []llm.ServerTool) string {
+	if len(serverTools) == 0 {
+		return " No web search or URL fetch tool is available in this run; do not attempt network access through exec or temporary programs."
+	}
+	return " Web search and URL fetch use the built-in server-side tools deepseek_web_search and deepseek_read_url. They are enabled and free to call: use them for any up-to-date information instead of exec/curl or temporary programs. Avoid creating temporary files just to fetch data; if you must create one, say so first, and never retry a deletion the user has declined."
+}
+
+// resetTurnTools 在每轮对话开始前重置"本轮状态"（write_file/exec 的关联状态）。
+// 删除拒绝名单不在这里重置——它是会话级的，不随聊天轮次清除。
+func resetTurnTools(list []tools.Tool) {
+	for _, tool := range list {
+		if r, ok := tool.(tools.Resettable); ok {
+			r.Reset()
+		}
+	}
+}
+
+// grantDeletions 把用户输入交给删除工具：只有用户明确再次提到某个被拒路径时
+// 才解除该路径的拒绝，普通闲聊不会让 agent 又拿到删除许可。
+func grantDeletions(list []tools.Tool, input string) {
+	for _, tool := range list {
+		if g, ok := tool.(interface{ GrantDeletions(string) }); ok {
+			g.GrantDeletions(input)
+		}
+	}
+}
+
 func printSummary(runID, model, dataDir, eventsPath, messagesPath string, result *loop.Result) {
 	fmt.Printf("run id: %s\n", runID)
 	fmt.Printf("model: %s\n", model)
@@ -390,12 +609,14 @@ func printSummary(runID, model, dataDir, eventsPath, messagesPath string, result
 		fmt.Printf("steps: %d\n", result.Steps)
 		fmt.Printf("tool calls: %s\n", strings.Join(result.ToolCalls, ", "))
 		fmt.Printf("tokens: prompt=%d completion=%d total=%d\n", result.Usage.PromptTokens, result.Usage.CompletionTokens, result.Usage.TotalTokens)
+		fmt.Printf("context: %d/%d tokens (%.1f%%)\n", result.ContextTokens, result.ContextLimit, result.ContextPercent())
 		if result.Output != "" {
 			fmt.Printf("summary: %s\n", result.Output)
 		}
 	}
 	fmt.Printf("events: %s\n", eventsPath)
 	fmt.Printf("messages: %s\n", messagesPath)
+	fmt.Printf("calls: %s\n", filepath.Join(dataDir, "logs", "calls.jsonl"))
 	fmt.Printf("logs: %s\n", filepath.Join(dataDir, "logs", "app.log"))
 }
 
@@ -411,7 +632,24 @@ func (s *verboseSink) Emit(ev schema.Event) error {
 	if len(data) > 240 {
 		data = data[:240] + "..."
 	}
-	fmt.Fprintf(os.Stderr, "event seq=%d kind=%s data=%s\n", ev.Seq, ev.Kind, data)
+	kind := string(ev.Kind)
+	coloredKind := kind
+	switch {
+	case ev.Kind == schema.KindRunError || ev.Kind == schema.KindTaskFailed:
+		coloredKind = termio.Error(kind)
+		coloredKind = termio.Bold(coloredKind)
+	case ev.Kind == schema.KindToolCall || ev.Kind == schema.KindToolResult:
+		coloredKind = termio.Tool(kind)
+	case ev.Kind == schema.KindLLMRequest || ev.Kind == schema.KindLLMResponse:
+		coloredKind = termio.LLM(kind)
+	case ev.Kind == schema.KindMemoryCompacted:
+		coloredKind = termio.Warn(kind)
+	case ev.Kind == schema.KindRunFinished || ev.Kind == schema.KindTaskFinished:
+		coloredKind = termio.Success(kind)
+	default:
+		coloredKind = termio.Dim(kind)
+	}
+	fmt.Fprintf(os.Stderr, "event seq=%d kind=%s data=%s\n", ev.Seq, coloredKind, termio.Dim(data))
 	return nil
 }
 

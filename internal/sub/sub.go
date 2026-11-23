@@ -32,6 +32,13 @@ type Config struct {
 	Temperature  float64
 	MaxSteps     int
 	MaxTokens    int
+	// 以下为可选项，零值使用 loop 的默认值。
+	ContextLimit      int
+	CompactAtTokens   int
+	CompactThreshold  float64
+	CompactKeepRecent int
+	ToolResultChars   int
+	ServerTools       []llm.ServerTool
 }
 
 // Result 是子 agent 的结构化回传。
@@ -94,18 +101,24 @@ func Run(ctx context.Context, cfg Config, task string) Result {
 	}
 
 	engine, err := loop.New(loop.Options{
-		RunID:         cfg.RunID,
-		AgentID:       agentID,
-		ParentAgentID: parent,
-		Model:         cfg.Provider.Name(),
-		SystemPrompt:  cfg.SystemPrompt,
-		Provider:      cfg.Provider,
-		Tools:         cfg.Tools,
-		Memory:        memory.NewMemStore(),
-		Bus:           cfg.Bus,
-		MaxSteps:      cfg.MaxSteps,
-		MaxTokens:     cfg.MaxTokens,
-		Temperature:   cfg.Temperature,
+		RunID:             cfg.RunID,
+		AgentID:           agentID,
+		ParentAgentID:     parent,
+		Model:             cfg.Provider.Name(),
+		SystemPrompt:      cfg.SystemPrompt,
+		Provider:          cfg.Provider,
+		Tools:             cfg.Tools,
+		Memory:            memory.NewMemStore(),
+		Bus:               cfg.Bus,
+		MaxSteps:          cfg.MaxSteps,
+		MaxTokens:         cfg.MaxTokens,
+		ContextLimit:      cfg.ContextLimit,
+		CompactAtTokens:   cfg.CompactAtTokens,
+		CompactThreshold:  cfg.CompactThreshold,
+		CompactKeepRecent: cfg.CompactKeepRecent,
+		ToolResultChars:   cfg.ToolResultChars,
+		ServerTools:       cfg.ServerTools,
+		Temperature:       cfg.Temperature,
 	})
 	if err != nil {
 		return fail(err)

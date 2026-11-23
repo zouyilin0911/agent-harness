@@ -34,14 +34,35 @@ type LLMConfig struct {
 	APIKeyEnv      string  `json:"api_key_env"`
 	Temperature    float64 `json:"temperature"`
 	TimeoutSeconds int     `json:"timeout_seconds"`
+	// WebSearch 控制服务端联网工具：deepseek（默认，免费）/ off。
+	// 走服务端工具时 DeepSeek 只收 token 费，不按次收费；
+	// 直连 /v1/tools/search 才是按次计费的那条路。
+	WebSearch string `json:"web_search"`
 }
 
 // HarnessConfig 是运行期配置。
 type HarnessConfig struct {
-	MaxSteps  int    `json:"max_steps"`
-	MaxTokens int    `json:"max_tokens"`
-	DataDir   string `json:"data_dir"`
-	SkillsDir string `json:"skills_dir"`
+	MaxSteps int `json:"max_steps"`
+	// MaxTokens 是单次 run 的累计 token 预算（成本闸，0 = 不限）。
+	// 每一步都要重发全量历史，所以累计用量会是单次上下文的十几倍，
+	// 不要把它当成上下文长度来调。
+	MaxTokens int `json:"max_tokens"`
+	// ContextLimit 是单次请求的上下文估算上限（模型窗口闸）。
+	ContextLimit int `json:"context_limit"`
+	// CompactAtTokens 是压缩触发水位（成本闸），默认 40000。
+	// 它通常远小于 ContextLimit：前者是「模型装不下」，后者是「再大就不划算」。
+	CompactAtTokens int `json:"compact_at_tokens"`
+	// CompactKeepRecent 是压缩后保留的最近消息条数，默认 10。
+	CompactKeepRecent int `json:"compact_keep_recent"`
+	// ToolResultChars 是单条工具结果写入 memory 前的裁剪长度，默认 6000。
+	ToolResultChars int    `json:"tool_result_chars"`
+	DataDir         string `json:"data_dir"`
+	// MemoryDir 是 Markdown 真源的根目录（user/ project/ session/）。
+	// 生产配置指向 F:/ai-agent/memory；内置默认保持相对路径以便测试/CI 可移植。
+	MemoryDir string `json:"memory_dir"`
+	// MemoryBudgetChars 是长期记忆注入的字符预算，默认 6000；0 表示使用默认。
+	MemoryBudgetChars int    `json:"memory_budget_chars"`
+	SkillsDir         string `json:"skills_dir"`
 }
 
 // Default 返回内置默认配置。
@@ -53,12 +74,19 @@ func Default() Config {
 			APIKeyEnv:      DefaultAPIKeyEnv,
 			Temperature:    0.2,
 			TimeoutSeconds: 120,
+			WebSearch:      "deepseek",
 		},
 		Harness: HarnessConfig{
-			MaxSteps:  16,
-			MaxTokens: 500000,
-			DataDir:   "var",
-			SkillsDir: "skills",
+			MaxSteps:          16,
+			MaxTokens:         2000000,
+			ContextLimit:      120000,
+			CompactAtTokens:   40000,
+			CompactKeepRecent: 10,
+			ToolResultChars:   6000,
+			DataDir:           "var",
+			MemoryDir:         "memory",
+			MemoryBudgetChars: 6000,
+			SkillsDir:         "skills",
 		},
 	}
 }
@@ -137,14 +165,35 @@ func Merge(base, override Config) Config {
 	if override.LLM.TimeoutSeconds != 0 {
 		out.LLM.TimeoutSeconds = override.LLM.TimeoutSeconds
 	}
+	if override.LLM.WebSearch != "" {
+		out.LLM.WebSearch = override.LLM.WebSearch
+	}
 	if override.Harness.MaxSteps != 0 {
 		out.Harness.MaxSteps = override.Harness.MaxSteps
 	}
 	if override.Harness.MaxTokens != 0 {
 		out.Harness.MaxTokens = override.Harness.MaxTokens
 	}
+	if override.Harness.ContextLimit != 0 {
+		out.Harness.ContextLimit = override.Harness.ContextLimit
+	}
+	if override.Harness.CompactAtTokens != 0 {
+		out.Harness.CompactAtTokens = override.Harness.CompactAtTokens
+	}
+	if override.Harness.CompactKeepRecent != 0 {
+		out.Harness.CompactKeepRecent = override.Harness.CompactKeepRecent
+	}
+	if override.Harness.ToolResultChars != 0 {
+		out.Harness.ToolResultChars = override.Harness.ToolResultChars
+	}
 	if override.Harness.DataDir != "" {
 		out.Harness.DataDir = override.Harness.DataDir
+	}
+	if override.Harness.MemoryDir != "" {
+		out.Harness.MemoryDir = override.Harness.MemoryDir
+	}
+	if override.Harness.MemoryBudgetChars != 0 {
+		out.Harness.MemoryBudgetChars = override.Harness.MemoryBudgetChars
 	}
 	if override.Harness.SkillsDir != "" {
 		out.Harness.SkillsDir = override.Harness.SkillsDir

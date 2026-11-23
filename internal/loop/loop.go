@@ -26,20 +26,51 @@ var (
 
 // Options 是 Engine 装配参数。
 type Options struct {
-	RunID            string
-	AgentID          string
-	ParentAgentID    string
-	Model            string
-	SystemPrompt     string
-	Provider         llm.Provider
-	Tools            *tools.Registry
-	Memory           memory.Store
-	Bus              *event.Bus
-	MaxSteps         int
-	MaxTokens        int
+	RunID         string
+	AgentID       string
+	ParentAgentID string
+	Model         string
+	SystemPrompt  string
+	Provider      llm.Provider
+	Tools         *tools.Registry
+	Memory        memory.Store
+	Bus           *event.Bus
+	MaxSteps      int
+	// MaxTokens 是本次 run 的**累计** token 预算（成本闸，0 表示不限）。
+	// 注意它不等于上下文长度：每一步都会重发全量历史，累计用量通常是
+	// 单次上下文的十几到二十几倍，所以两者必须分开配置。
+	MaxTokens int
+	// ContextLimit 是单次请求的上下文估算上限（模型窗口闸），默认 DefaultContextLimit。
+	ContextLimit int
+	// CompactAtTokens 是压缩触发的绝对 token 水位，默认 DefaultCompactAtTokens。
+	// 它通常远小于 ContextLimit：ContextLimit 是「模型装不下」的硬边界，
+	// 而这里是「再大就不划算了」的成本边界——每多 1K 上下文，后面每一步都要再付一次。
+	CompactAtTokens int
+	// CompactThreshold 是可选的相对水位：CompactAtTokens 未设置时按
+	// ContextLimit × CompactThreshold 折算。两者都没有时才用内置默认值。
+	CompactThreshold float64
+	// CompactKeepRecent 是压缩后尾部保留的消息条数，默认 10。
+	CompactKeepRecent int
+	// ToolResultChars 是写入 memory 前对单条工具结果的裁剪长度，默认 6000。
+	ToolResultChars int
+	// ServerTools 是需要声明的服务端工具（如 DeepSeek web_search）。
+	ServerTools      []llm.ServerTool
 	Temperature      float64
 	RequestMaxTokens int
 }
+
+const (
+	// DefaultContextLimit 是单次请求上下文估算上限的默认值（模型窗口闸）。
+	DefaultContextLimit = 120000
+	// DefaultCompactAtTokens 是默认压缩水位（成本闸）。
+	// 为什么远小于 ContextLimit：每多 1K 上下文，之后每一步都要重付一次，
+	// 实测平均上下文 27.7K 的 30 步会话就烧掉 87 万 token。
+	DefaultCompactAtTokens = 40000
+	// DefaultCompactKeepRecent 是压缩后默认保留的最近消息条数。
+	DefaultCompactKeepRecent = 10
+	// DefaultToolResultChars 是工具结果进入 memory 前的默认裁剪长度。
+	DefaultToolResultChars = 6000
+)
 
 // Result 是一次 Run 的结果摘要。
 type Result struct {
@@ -49,27 +80,45 @@ type Result struct {
 	Usage        schema.Usage
 	FinishReason string
 	Duration     time.Duration
+	// ContextTokens 是最后一次请求的上下文估算 token（不是累计用量）。
+	// 它反映"当前上下文占了多少"，与 Usage.TotalTokens（累计花了多少）互补。
+	ContextTokens int
+	// ContextLimit 是单次请求的上下文硬上限，0 表示未设限。
+	ContextLimit int
+}
+
+// ContextPercent 返回当前上下文占硬上限的百分比；未设限时返回 0。
+func (r *Result) ContextPercent() float64 {
+	if r == nil || r.ContextLimit <= 0 {
+		return 0
+	}
+	return float64(r.ContextTokens) / float64(r.ContextLimit) * 100
 }
 
 // Engine 执行单个任务。
 type Engine struct {
-	runID            string
-	agentID          string
-	parentAgentID    string
-	model            string
-	systemPrompt     string
-	provider         llm.Provider
-	tools            *tools.Registry
-	memory           memory.Store
-	bus              *event.Bus
-	maxSteps         int
-	maxTokens        int
-	temperature      float64
-	requestMaxTokens int
-	emitErr          error
-	runCtx           context.Context
-	usageMu          sync.Mutex
-	usage            schema.Usage
+	runID             string
+	agentID           string
+	parentAgentID     string
+	model             string
+	systemPrompt      string
+	provider          llm.Provider
+	tools             *tools.Registry
+	memory            memory.Store
+	bus               *event.Bus
+	maxSteps          int
+	maxTokens         int
+	contextLimit      int
+	compactAt         int
+	compactKeepRecent int
+	toolResultChars   int
+	serverTools       []llm.ServerTool
+	temperature       float64
+	requestMaxTokens  int
+	emitErr           error
+	runCtx            context.Context
+	usageMu           sync.Mutex
+	usage             schema.Usage
 }
 
 // New 创建 Engine 并校验必要依赖。
@@ -95,23 +144,51 @@ func New(opts Options) (*Engine, error) {
 	if opts.MaxSteps <= 0 {
 		opts.MaxSteps = 12
 	}
-	if opts.MaxTokens <= 0 {
-		opts.MaxTokens = 200000
+	if opts.MaxTokens < 0 {
+		opts.MaxTokens = 0
+	}
+	if opts.ContextLimit <= 0 {
+		opts.ContextLimit = DefaultContextLimit
+	}
+	// 压缩水位的优先级：显式绝对水位 > 显式比例 > 内置默认水位。
+	compactAt := opts.CompactAtTokens
+	if compactAt <= 0 && opts.CompactThreshold > 0 && opts.CompactThreshold <= 1 {
+		compactAt = int(float64(opts.ContextLimit) * opts.CompactThreshold)
+	}
+	if compactAt <= 0 {
+		compactAt = DefaultCompactAtTokens
+	}
+	if compactAt > opts.ContextLimit {
+		// 压缩水位不能高过硬上限，否则永远压不到能发出去的程度。
+		compactAt = opts.ContextLimit
+	}
+	keepRecent := opts.CompactKeepRecent
+	if keepRecent <= 0 {
+		keepRecent = DefaultCompactKeepRecent
+	}
+	toolChars := opts.ToolResultChars
+	if toolChars <= 0 {
+		toolChars = DefaultToolResultChars
 	}
 	return &Engine{
-		runID:            opts.RunID,
-		agentID:          opts.AgentID,
-		parentAgentID:    opts.ParentAgentID,
-		model:            opts.Model,
-		systemPrompt:     opts.SystemPrompt,
-		provider:         opts.Provider,
-		tools:            opts.Tools,
-		memory:           opts.Memory,
-		bus:              opts.Bus,
-		maxSteps:         opts.MaxSteps,
-		maxTokens:        opts.MaxTokens,
-		temperature:      opts.Temperature,
-		requestMaxTokens: opts.RequestMaxTokens,
+		runID:             opts.RunID,
+		agentID:           opts.AgentID,
+		parentAgentID:     opts.ParentAgentID,
+		model:             opts.Model,
+		systemPrompt:      opts.SystemPrompt,
+		provider:          opts.Provider,
+		tools:             opts.Tools,
+		memory:            opts.Memory,
+		bus:               opts.Bus,
+		maxSteps:          opts.MaxSteps,
+		maxTokens:         opts.MaxTokens,
+		contextLimit:      opts.ContextLimit,
+		compactAt:         compactAt,
+		compactKeepRecent: keepRecent,
+		toolResultChars:   toolChars,
+		serverTools:       opts.ServerTools,
+		temperature:       opts.Temperature,
+		requestMaxTokens:  opts.RequestMaxTokens,
 	}, nil
 }
 
@@ -128,6 +205,14 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 	logCtx := logx.With(ctx, "run_id", e.runID, "agent_id", e.agentID)
 	e.runCtx = logCtx
 	logx.Infof(logCtx, "run started: model=%s max_steps=%d max_tokens=%d", e.model, e.maxSteps, e.maxTokens)
+
+	// 无论正常结束、超预算还是出错，都打印一行当前上下文使用量。
+	// 注意 ContextTokens 是最后一次请求的上下文估算，不是累计 Usage.TotalTokens。
+	result.ContextLimit = e.contextLimit
+	defer func() {
+		logx.Infof(logCtx, "context used: %d/%d tokens (%.1f%%) (cumulative %d)",
+			result.ContextTokens, result.ContextLimit, result.ContextPercent(), result.Usage.TotalTokens)
+	}()
 
 	e.emit(schema.KindRunStarted, map[string]any{
 		"task":       task,
@@ -157,33 +242,34 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			return e.fail(result, "event store failed", e.emitErr)
 		}
 
-		history, err := e.memory.Messages(ctx)
+		messages, historyLen, estimatedTokens, err := e.prepareMessages(ctx)
 		if err != nil {
-			return e.fail(result, "memory error", fmt.Errorf("read memory failed: %w", err))
+			return e.fail(result, "memory error", err)
 		}
-		messages := make([]schema.Message, 0, len(history)+1)
-		if e.systemPrompt != "" {
-			messages = append(messages, schema.Message{Role: schema.RoleSystem, Content: e.systemPrompt})
+		result.ContextTokens = estimatedTokens
+		if e.contextLimit > 0 && estimatedTokens > e.contextLimit {
+			return e.fail(result, "context limit exceeded", fmt.Errorf(
+				"context limit exceeded: estimated %d tokens > limit %d after compaction (history %d messages); raise harness.context_limit or reduce tool output",
+				estimatedTokens, e.contextLimit, historyLen))
 		}
-		messages = append(messages, history...)
 
 		specs := e.tools.Specs()
-		estimatedTokens := 0
-		for _, msg := range messages {
-			estimatedTokens += memory.EstimateMessageTokens(msg)
-		}
 		e.emit(schema.KindLLMRequest, map[string]any{
 			"step":             step,
 			"model":            e.model,
 			"provider":         e.provider.Name(),
 			"message_count":    len(messages),
+			"history_messages": historyLen,
 			"tool_count":       len(specs),
+			"server_tools":     len(e.serverTools),
 			"estimated_tokens": estimatedTokens,
+			"context_limit":    e.contextLimit,
 		})
 
 		resp, err := e.provider.Chat(ctx, llm.Request{
 			Messages:    messages,
 			Tools:       specs,
+			ServerTools: e.serverTools,
 			Temperature: e.temperature,
 			MaxTokens:   e.requestMaxTokens,
 		})
@@ -200,10 +286,12 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 		result.Usage.Add(resp.Usage)
 		e.setUsage(result.Usage)
 		e.emit(schema.KindLLMResponse, map[string]any{
-			"step":        step,
-			"usage":       resp.Usage,
-			"tool_calls":  len(resp.Message.ToolCalls),
-			"content_len": len(resp.Message.Content),
+			"step":              step,
+			"usage":             resp.Usage,
+			"tool_calls":        len(resp.Message.ToolCalls),
+			"content_len":       len(resp.Message.Content),
+			"server_tool_calls": len(resp.Message.ServerToolCalls) > 0,
+			"cumulative_tokens": result.Usage.TotalTokens,
 		})
 
 		assistant := resp.Message
@@ -212,7 +300,9 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			return e.fail(result, "memory error", fmt.Errorf("append assistant message failed: %w", err))
 		}
 		if e.maxTokens > 0 && result.Usage.TotalTokens > e.maxTokens {
-			return e.fail(result, "token budget exceeded", fmt.Errorf("token budget exceeded: used %d, limit %d: %w", result.Usage.TotalTokens, e.maxTokens, ErrBudgetExceeded))
+			return e.fail(result, "token budget exceeded", fmt.Errorf(
+				"cumulative token budget exceeded: used %d across %d steps, limit %d; note every step resends the whole history, so cumulative usage is far larger than one context (raise harness.max_tokens or rely on compaction, which keeps context small): %w",
+				result.Usage.TotalTokens, result.Steps, e.maxTokens, ErrBudgetExceeded))
 		}
 
 		if len(assistant.ToolCalls) == 0 {
@@ -228,7 +318,8 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			if e.emitErr != nil {
 				return e.fail(result, "event store failed", e.emitErr)
 			}
-			logx.Infof(logCtx, "run finished: reason=assistant steps=%d total_tokens=%d", result.Steps, result.Usage.TotalTokens)
+			logx.Infof(logCtx, "run finished: reason=assistant steps=%d total_tokens=%d context_tokens=%d/%d (%.1f%%)",
+				result.Steps, result.Usage.TotalTokens, result.ContextTokens, result.ContextLimit, result.ContextPercent())
 			return result, nil
 		}
 
@@ -259,18 +350,23 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			})
 			toolResult := e.tools.Execute(ctx, call.Name, call.Arguments)
 			result.ToolCalls = append(result.ToolCalls, call.Name)
+
+			// 单条工具结果在进入 memory 前先裁剪：read_file / exec 动辄十几 KB，
+			// 原样落进历史意味着之后每一步都要为它再付一次 token。
+			content, clipped := memory.ClipToolResult(toolResult.Content, e.toolResultChars)
 			e.emit(schema.KindToolResult, map[string]any{
 				"step":      step,
 				"call_id":   call.ID,
 				"tool":      call.Name,
-				"content":   toolResult.Content,
+				"content":   content,
 				"is_error":  toolResult.IsError,
 				"truncated": toolResult.Truncated,
+				"clipped":   clipped,
 			})
 
 			if err := e.memory.Append(ctx, schema.Message{
 				Role:       schema.RoleTool,
-				Content:    toolResult.Content,
+				Content:    content,
 				ToolCallID: call.ID,
 				Name:       call.Name,
 			}); err != nil {
@@ -287,7 +383,8 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 				if e.emitErr != nil {
 					return e.fail(result, "event store failed", e.emitErr)
 				}
-				logx.Infof(logCtx, "run finished: reason=finish steps=%d tool_calls=%d total_tokens=%d", result.Steps, len(result.ToolCalls), result.Usage.TotalTokens)
+				logx.Infof(logCtx, "run finished: reason=finish steps=%d tool_calls=%d total_tokens=%d context_tokens=%d/%d (%.1f%%)",
+					result.Steps, len(result.ToolCalls), result.Usage.TotalTokens, result.ContextTokens, result.ContextLimit, result.ContextPercent())
 				return result, nil
 			}
 		}
@@ -301,6 +398,90 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 	}
 
 	return e.fail(result, "max steps reached", fmt.Errorf("max steps reached: %d: %w", e.maxSteps, ErrMaxSteps))
+}
+
+// prepareMessages 读取历史、拼装 system prompt，并在估算 token 超过压缩水位时压缩历史。
+//
+// 返回的 estimated 是「本次请求的上下文估算」，不是累计用量。
+func (e *Engine) prepareMessages(ctx context.Context) ([]schema.Message, int, int, error) {
+	build := func(history []schema.Message) ([]schema.Message, int) {
+		msgs := make([]schema.Message, 0, len(history)+1)
+		if e.systemPrompt != "" {
+			msgs = append(msgs, schema.Message{Role: schema.RoleSystem, Content: e.systemPrompt})
+		}
+		msgs = append(msgs, history...)
+		total := 0
+		for _, msg := range msgs {
+			total += memory.EstimateMessageTokens(msg)
+		}
+		return msgs, total
+	}
+
+	history, err := e.memory.Messages(ctx)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("read memory failed: %w", err)
+	}
+	messages, estimated := build(history)
+	if !e.shouldCompact(estimated) {
+		return messages, len(history), estimated, nil
+	}
+
+	_, supportsRewrite := e.memory.(memory.Rewriter)
+	if !supportsRewrite {
+		logx.Warnf(e.logCtxOrBackground(), "context at %d tokens but memory store does not support compaction", estimated)
+		return messages, len(history), estimated, nil
+	}
+
+	keep := e.compactKeepRecent
+	for attempt := 0; attempt < 2 && estimated > e.compactAt; attempt++ {
+		if attempt > 0 {
+			// 第一轮没压到位：激进一些，只留最近两条。
+			keep = keep / 2
+			if keep < 2 {
+				keep = 2
+			}
+		}
+		stats, cerr := memory.Compact(ctx, e.memory, memory.CompactPolicy{
+			TargetTokens:       e.compactAt,
+			KeepRecentMessages: keep,
+			ToolResultChars:    e.toolResultChars,
+		})
+		if cerr != nil {
+			logx.Warnf(e.logCtxOrBackground(), "compact history failed: %v", cerr)
+			break
+		}
+		if !stats.Compacted {
+			break
+		}
+		e.emit(schema.KindMemoryCompacted, map[string]any{
+			"dropped":       stats.Dropped,
+			"count_before":  stats.CountBefore,
+			"count_after":   stats.CountAfter,
+			"tokens_before": stats.TokensBefore,
+			"tokens_after":  stats.TokensAfter,
+			"keep_recent":   keep,
+		})
+		logx.Infof(e.logCtxOrBackground(), "compacted history: %d -> %d messages, %d -> %d tokens",
+			stats.CountBefore, stats.CountAfter, stats.TokensBefore, stats.TokensAfter)
+
+		history, err = e.memory.Messages(ctx)
+		if err != nil {
+			return nil, 0, 0, fmt.Errorf("read memory after compaction failed: %w", err)
+		}
+		messages, estimated = build(history)
+	}
+	return messages, len(history), estimated, nil
+}
+
+func (e *Engine) shouldCompact(estimated int) bool {
+	return e.compactAt > 0 && estimated > e.compactAt
+}
+
+func (e *Engine) logCtxOrBackground() context.Context {
+	if e.runCtx != nil {
+		return e.runCtx
+	}
+	return context.Background()
 }
 
 // Usage 返回当前 run 已累计的 token 用量，供 spawn 子 agent 时计算预算。
@@ -329,12 +510,14 @@ func (e *Engine) setUsage(usage schema.Usage) {
 
 func (e *Engine) emitRunFinished(result *Result) {
 	e.emit(schema.KindRunFinished, map[string]any{
-		"run_id":        e.runID,
-		"summary":       result.Output,
-		"steps":         result.Steps,
-		"tool_calls":    result.ToolCalls,
-		"usage":         result.Usage,
-		"finish_reason": result.FinishReason,
+		"run_id":         e.runID,
+		"summary":        result.Output,
+		"steps":          result.Steps,
+		"tool_calls":     result.ToolCalls,
+		"usage":          result.Usage,
+		"finish_reason":  result.FinishReason,
+		"context_tokens": result.ContextTokens,
+		"context_limit":  result.ContextLimit,
 	})
 }
 
