@@ -73,9 +73,46 @@ skills/<name>/
 
 ## 4. 注册与可见性
 
-- 启动时扫描 `skills/*/tool.json`，只加载 `validated` 与 `trusted`。
+- 启动时扫描**两个根目录**：项目 `skills/`（开发期覆盖）→ `~/.ai_agent/skills`（`-skills-install` 的落点）。
+  同名技能先到先得，被遮蔽的记日志；单个坏技能只跳过，不阻塞启动。
+- 只加载 `validated` 与 `trusted`。
 - 工具描述进系统提示的"可用工具"清单；`draft` 完全不出现，避免模型调用半成品。
 - 运行期新增：`create_tool` 之后需要显式 `reload_skills`（或下一次 run 生效），**不做文件监听热加载**——热加载会让一次 run 的工具集不确定，破坏可复现。
+
+### 4.1 分发：安装到软件内部目录
+
+技能是**人可打包、可分发**的工件，所以安装不绑定任何工作目录：
+
+| 入口 | 说明 |
+| --- | --- |
+| `-skills-install <dir>` | 目录里直接有 `tool.json` 就装一个；有多层子目录就**整批导入**（递归两层，隐藏目录跳过） |
+| `-skills-install <zip/tar.gz>` | 解压到 staging，校验后原子 rename；批内单个失败只跳过自己 |
+| `-skills-install <http(s)>` | 仅接受归档，有超时、大小上限（64MB），无后缀时按魔数识别 |
+| `-skills-install git+<url>` | `git clone --depth 1`，禁用交互式凭据提示，装完删 `.git` |
+
+装完之后模型怎么"读到"：
+
+1. 启动时加载到的技能进 system prompt 的 `## installed skills` 索引（名字 + 一句话 + 版本/状态）；
+2. 注册 `read_skill` 工具，按名字读 `SKILL.md`（默认）或技能目录内的其它文件，
+   路径限定在技能目录内、限 256KB、拒绝二进制与非 UTF-8；
+3. 文件类内置工具本身也放行了技能目录（见第 5 节），但索引 + `read_skill` 才是稳定入口——
+   模型不需要知道 `~/.ai_agent/skills` 的绝对路径。
+
+安装期的四条硬规矩，与第 5 节一致：
+
+1. **先 staging 后 rename**：失败不留半成品；覆盖前把旧目录挪成 `*.old-*`，rename 失败自动还原。
+2. **不信任包内路径**：绝对路径、`..`、符号链接一律拒绝；文件数 ≤ 2000、解压总量 ≤ 64MB（防 zip 炸弹）。
+3. **状态不能靠包自称**：默认沿用 `tool.json` 的 `status`，但 `draft` 想转 `validated` 必须冒烟通过
+   （`-skills-smoke '<json>'`）；`trusted` 只能由人显式 `-skills-status trusted` 给。
+4. **可追溯**：每个技能目录写 `.install.json`（来源、时间、是否冒烟），加载时忽略。
+
+安装/卸载/列举都是纯本地动作，不拉起 LLM、事件总线或记忆索引：
+
+```bash
+harness -skills-install ./dist/word_count.tar.gz -skills-force
+harness -skills-list
+harness -skills-remove word_count
+```
 
 ---
 
@@ -91,6 +128,20 @@ agent 写的代码 = **不可信代码**，四条硬规矩：
 | 可回滚 | 每次写入保留 `v<n>`，旧版不删，`deprecated` 只是隐藏 |
 
 另外两条**静态拒绝**：`entry` 里出现 `rm/curl/wget/sh -c` 等；`source` 里出现明显的凭据读取路径（`~/.ssh`、`.env`）。
+
+### 5.1 文件工具的访问范围
+
+技能装在软件目录里，所以文件工具不能只认工作区。当前的范围划分（`internal/tools.Scope`）：
+
+| 范围 | 权限 | 为什么 |
+| --- | --- | --- |
+| 工作区（`-dir`） | 读写 | 相对路径的基准，语义不变 |
+| `~/.ai_agent/skills` | 读写 + 敏感 | 让 agent 能装/改技能；覆盖、移动、删除要 Approver |
+| 记忆目录 | 读写 + 敏感 | agent 可以整理自己的 Markdown 记忆 |
+| 数据目录（日志 / 事件） | 只读 | 审计轨迹不允许被改写 |
+
+约束：相对路径只在工作区解析；绝对路径必须落在上表某一行里，且 symlink 展开后仍须在内；
+范围外直接拒绝并在错误里列出可用目录。敏感目录的操作在没有 Approver（非交互 run）时 **fail closed**。
 
 ---
 

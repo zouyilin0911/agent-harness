@@ -61,8 +61,16 @@ type HarnessConfig struct {
 	// 生产配置指向 F:/ai-agent/memory；内置默认保持相对路径以便测试/CI 可移植。
 	MemoryDir string `json:"memory_dir"`
 	// MemoryBudgetChars 是长期记忆注入的字符预算，默认 6000；0 表示使用默认。
-	MemoryBudgetChars int    `json:"memory_budget_chars"`
-	SkillsDir         string `json:"skills_dir"`
+	MemoryBudgetChars int `json:"memory_budget_chars"`
+	// SkillsDir 是项目级技能目录（相对当前工作目录），优先级高于 SkillsHome。
+	SkillsDir string `json:"skills_dir"`
+	// SkillsHome 是安装后的技能目录，空值表示 ~/.ai_agent/skills（$AI_AGENT_HOME/skills）。
+	// 它是软件自己的目录，与当前工作目录无关，-skills-install 默认装到这里。
+	SkillsHome string `json:"skills_home"`
+	// MCPDir 是项目级 MCP 配置目录（直接含 <name>/server.json），默认 .mcp，优先级最高。
+	MCPDir string `json:"mcp_dir"`
+	// MCPHome 是已安装 MCP 的根目录，空值表示 ~/.ai_agent/mcp（$AI_AGENT_HOME/mcp）。
+	MCPHome string `json:"mcp_home"`
 }
 
 // Default 返回内置默认配置。
@@ -87,6 +95,7 @@ func Default() Config {
 			MemoryDir:         "memory",
 			MemoryBudgetChars: 6000,
 			SkillsDir:         "skills",
+			MCPDir:            ".mcp",
 		},
 	}
 }
@@ -197,6 +206,15 @@ func Merge(base, override Config) Config {
 	}
 	if override.Harness.SkillsDir != "" {
 		out.Harness.SkillsDir = override.Harness.SkillsDir
+	}
+	if override.Harness.SkillsHome != "" {
+		out.Harness.SkillsHome = override.Harness.SkillsHome
+	}
+	if override.Harness.MCPDir != "" {
+		out.Harness.MCPDir = override.Harness.MCPDir
+	}
+	if override.Harness.MCPHome != "" {
+		out.Harness.MCPHome = override.Harness.MCPHome
 	}
 	if override.keySource != "" {
 		out.keySource = override.keySource

@@ -18,6 +18,9 @@
     "data_dir": "runlog/ai-agent/var",
     "memory_dir": "runlog/ai-agent/memory",
     "memory_budget_chars": 6000,
-    "skills_dir": "skills"
+    "skills_dir": "skills",
+    "skills_home": "~/.ai_agent/skills",
+    "mcp_dir": ".mcp",
+    "mcp_home": ""
   }
 }

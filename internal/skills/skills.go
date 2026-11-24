@@ -136,6 +136,12 @@ func LoadDir(dir string, workDir string) ([]*Skill, error) {
 
 // LoadDirWithRunner 同 LoadDir，但允许注入 ArgvRunner（主程序复用同一个沙箱）。
 func LoadDirWithRunner(dir string, workDir string, runner sandbox.ArgvRunner) ([]*Skill, error) {
+	return loadDir(dir, workDir, runner, true)
+}
+
+// loadDir 是加载实现；strict 为 false 时，单个坏技能只记日志跳过，不打断启动
+// （用户手动塞进安装目录的技能可能来自任意来源，不该让整个 harness 起不来）。
+func loadDir(dir string, workDir string, runner sandbox.ArgvRunner, strict bool) ([]*Skill, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -156,14 +162,26 @@ func LoadDirWithRunner(dir string, workDir string, runner sandbox.ArgvRunner) ([
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("skills: read %q failed: %w", manifestPath, err)
+			if strict {
+				return nil, fmt.Errorf("skills: read %q failed: %w", manifestPath, err)
+			}
+			logx.Errorf(context.Background(), "skills: skipping %q: read tool.json failed: %v", skillDir, err)
+			continue
 		}
 		var manifest Manifest
 		if err := json.Unmarshal(data, &manifest); err != nil {
-			return nil, fmt.Errorf("skills: parse %q failed: %w", manifestPath, err)
+			if strict {
+				return nil, fmt.Errorf("skills: parse %q failed: %w", manifestPath, err)
+			}
+			logx.Errorf(context.Background(), "skills: skipping %q: parse tool.json failed: %v", skillDir, err)
+			continue
 		}
 		if err := validateSkill(skillDir, manifest); err != nil {
-			return nil, fmt.Errorf("skills: invalid %q: %w", skillDir, err)
+			if strict {
+				return nil, fmt.Errorf("skills: invalid %q: %w", skillDir, err)
+			}
+			logx.Errorf(context.Background(), "skills: skipping invalid skill %q: %v", skillDir, err)
+			continue
 		}
 		switch manifest.Status {
 		case "validated", "trusted":

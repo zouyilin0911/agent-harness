@@ -1,7 +1,19 @@
 # TODO / 待办清单
 
-> 最后更新 2026-11-23。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项，P2 是代码审查 backlog。
+> 最后更新 2026-11-24。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项，P2 是代码审查 backlog。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成。
+
+## 本轮完成（2026-11-24）
+
+- [x] **skills 安装到软件目录**：默认 `~/.ai_agent/skills`（`-skills-home` / `skills_home` / `AI_AGENT_HOME`）；
+  源支持目录 / zip / tar.gz / http(s) / git；文件夹导入一次装多个，坏的只跳过自己。
+- [x] **装了要能读到**：清单缺 `status` 时人工安装按 `validated` 兜底；system prompt 增加技能索引；
+  新增 `read_skill` 读 `SKILL.md`（文件工具虽放行技能目录，但按名字定位更稳）。
+- [x] **文件工具多范围**：工作区读写；技能 / 记忆目录读写但敏感（覆盖、移动、删除要 Approver）；
+  日志数据目录只读。相对路径仍只在工作区解析，绝对路径须落在放行目录内。
+- [x] **MCP 客户端**：`server.json` 配置 + stdio JSON-RPC（initialize / tools/list / tools/call），
+  工具注册成 `mcp_<server>_<tool>`；`-mcp-add / -mcp-install / -mcp-list / -mcp-test / -mcp-remove`。
+  远程 HTTP/SSE 未做，见 [mcp.md](mcp.md)。
 
 ## 本轮完成（2026-11-23）
 

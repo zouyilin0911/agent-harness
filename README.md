@@ -80,7 +80,10 @@ go run ./cmd/harness -task "read main.go, fix the failing test, then run go test
     "data_dir": "runlog/ai-agent/var",
     "memory_dir": "runlog/ai-agent/memory",
     "memory_budget_chars": 6000,
-    "skills_dir": "skills"
+    "skills_dir": "skills",
+    "skills_home": "~/.ai_agent/skills",
+    "mcp_dir": ".mcp",
+    "mcp_home": ""
   }
 }
 ```
@@ -124,6 +127,22 @@ export LLM_MODEL=deepseek-chat
 | `-web-search` | `deepseek` | 服务端联网工具：`deepseek`（免费）或 `off` |
 | `-dag` | false | 用 planner 拆任务、并行子 agent、汇总（super agent） |
 | `-interactive` / `-i` | false | 进入交互式对话循环 |
+| `-skills-dir` | `skills` | 项目级技能目录（相对工作目录，优先级最高） |
+| `-skills-home` | `~/.ai_agent/skills` | 已安装技能的目录（软件内部目录，与 cwd 无关） |
+| `-skills-install` | 空 | 安装技能（目录 / 归档 / URL / git；目录里有多个技能会整批导入），完成后退出 |
+| `-skills-list` | false | 列出项目与安装目录下的技能，完成后退出 |
+| `-skills-remove` | 空 | 按名字卸载已安装技能，完成后退出 |
+| `-skills-force` | false | 安装时覆盖同名技能 |
+| `-skills-status` | 空 | 安装后强制状态：`draft` / `validated` / `trusted` |
+| `-skills-smoke` | 空 | 安装后用它作为参数跑冒烟，`draft` 通过则晋升 `validated` |
+| `-mcp-dir` | `.mcp` | 项目级 MCP 配置目录（直接含 `<name>/server.json`），优先级最高 |
+| `-mcp-home` | `~/.ai_agent/mcp` | 已安装 MCP 的根目录（配置在 `servers/` 下） |
+| `-mcp-install` | 空 | 从目录 / `.json` 安装 MCP 服务器，完成后退出 |
+| `-mcp-add` | 空 | 用内联 JSON 注册 MCP 服务器，完成后退出 |
+| `-mcp-list` | false | 列出配置过的 MCP 服务器，完成后退出 |
+| `-mcp-test` | false | 真的拉起每个服务器并列出工具，完成后退出 |
+| `-mcp-remove` | 空 | 按名字卸载 MCP 服务器，完成后退出 |
+| `-mcp-force` | false | 安装时覆盖同名服务器 |
 | `-verbose` | false | 每步事件摘要打到 stderr |
 | `-color` | `auto` | 终端颜色：`auto`（按 TTY / NO_COLOR）/ `always` / `never` |
 
@@ -261,6 +280,8 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
 | `internal/memory` | 消息存储（内存 / JSONL） |
 | `internal/sandbox` | 命令执行：白名单、元字符拦截、超时、进程组强杀 |
 | `internal/tools` | 工具注册表与内置工具（read_file / write_file / list_dir / rename_file / delete_file / exec / finish）；危险工具需 Approver |
+| `internal/skills` | 技能加载 / 安装 / `read_skill`：一个目录 = `tool.json` + 脚本 + `SKILL.md` |
+| `internal/mcp` | MCP 客户端：`server.json` 配置、stdio JSON-RPC、`tools/list` → 工具适配 |
 | `cmd/harness` | 命令行入口 |
 
 ---
@@ -269,8 +290,18 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
 
 - 沙箱是**本机进程 + 白名单 + 元字符拦截**，不是容器隔离。不可信代码不要交给它。
 - 命令只允许单条简单命令（禁止 `; & | < > $ \` ( ) { }` 与换行），需要写文件请用 `write_file`。
-- 文件工具限制在工作目录内，`..` 与绝对路径逃逸会被拒绝。
-- **删除需要人工确认**：`delete_file` 只允许删 `-dir` 内的文件 / 空目录，拒绝 symlink 与递归删除；
+- 文件工具限制在**工作区 + 软件运行目录**内：相对路径只在工作区解析，绝对路径必须落在某个放行目录里，
+  `..` 与符号链接逃逸会被拒绝。放行目录与写权限：
+
+  | 范围 | 权限 | 说明 |
+  | --- | --- | --- |
+  | 工作区（`-dir`） | 读写 | 相对路径的基准，行为与以前一致 |
+  | `~/.ai_agent/skills` | 读写 + 敏感 | 新增文件直接放行；**覆盖已有文件 / 移动 / 删除要人工确认** |
+  | 记忆目录 | 读写 + 敏感 | 同上（agent 可以整理自己的记忆 MD） |
+  | 数据目录（日志 / 事件） | 只读 | 不让 agent 篡改自己的审计轨迹 |
+
+  范围外的路径一律拒绝，错误信息里会列出当前可用目录。
+- **删除需要人工确认**：`delete_file` 只允许删放行目录内的文件 / 空目录，拒绝 symlink 与递归删除；
   交互模式里弹 `delete xxx? [y/N]`，非交互 run 没有确认通道，**一律拒绝**（fail closed）。
   被拒绝过的路径在**整个会话内持续有效**：agent 再请求时直接挡掉且不再弹确认，
   不会每轮拿同一个文件来烦用户；只有用户自己明确再次提到该路径才恢复询问。
@@ -293,7 +324,85 @@ go run ./cmd/harness -fake -task "..." -learn     # -learn 才会暴露 create_t
 - `create_tool` 写文件 → 静态检查 → 用 `sample_args` 冒烟 → 通过才标 `validated`；
 - `draft` 状态的工具**不会**出现在模型可见的工具列表里。
 
+### 安装外部技能
+
+技能可以装进**软件自己的目录**，与当前工作目录无关：默认 `~/.ai_agent/skills`
+（`AI_AGENT_HOME` 可整体改根，配置项 `harness.skills_home` / 参数 `-skills-home` 亦可）。
+
+```bash
+# 单个技能：本地目录 / zip / tar.gz / http(s) 归档 / git 仓库都支持
+go run ./cmd/harness -skills-install ./vendor/skills/word_count
+go run ./cmd/harness -skills-install ./dist/word_count.tar.gz -skills-force
+go run ./cmd/harness -skills-install https://example.com/skills/pdf_ocr.zip
+go run ./cmd/harness -skills-install git+https://github.com/me/my-skill.git
+
+# 文件夹导入：目录里有多少个技能就装多少个，逐个报告，坏的只跳过自己
+go run ./cmd/harness -skills-install ./vendor/skills
+go run ./cmd/harness -skills-install ./dist/skills-pack.tar.gz
+
+go run ./cmd/harness -skills-list                 # 项目目录 + 安装目录，标注 loaded/hidden/doc
+go run ./cmd/harness -skills-remove word_count    # 卸载（只删含 tool.json 的技能目录）
+```
+
+- **加载顺序**：项目 `skills/`（开发期覆盖）→ `~/.ai_agent/skills`（已安装），同名技能先到先得，被遮蔽的会记日志；
+- **文件夹导入**：递归两层找 `tool.json`，隐藏目录与 `node_modules` 跳过；单个技能失败不影响整批，
+  退出码为 1 便于脚本判断；`-skills-force` 才会覆盖同名技能；
+- **装了就能用**：启动时加载到的技能会进 system prompt 的技能索引，并注册 `read_skill`
+  让模型按名字读 `SKILL.md`（文件工具虽然放行了技能目录，但按名字定位比让模型拼绝对路径稳）；
+- **安装是原子的**：先落 `.staging/` 再 rename，失败不留半成品；覆盖前把旧目录挪走，失败自动还原；
+- **安全**：包内绝对路径 / `..` / 符号链接一律拒绝，限制 2000 文件与 64MB（防 zip 炸弹）；
+  git clone 禁用交互式凭据提示，远程请求有超时与大小上限；
+- **默认可见，但升级仍要人点头**：`tool.json` 没写 `status` 时，人工安装按 `validated` 处理
+  （否则装完是 `draft`，模型看不见）；清单里写了 `draft` 就尊重原作者，用 `-skills-status validated`
+  或 `-skills-smoke '<json>'` 冒烟后晋升；
+- 每个技能目录会写一个 `.install.json`，记录来源、时间与冒烟结果。
+
 设计与"自己更新工具"的版本化方案见 [docs/self-learning-tools.md](docs/self-learning-tools.md)。
+
+---
+
+## MCP 服务器（客户端）
+
+只当**客户端**：启动时拉起 `server.json` 里配置的本地进程，握手后把 `tools/list` 注册成工具，
+命名 `mcp_<server>_<tool>`（例如 `mcp_demo_greet`）。单个服务器起不来只记日志，不影响整个 run。
+
+```bash
+# 1) 最省事：内联 JSON 注册（npx/uvx 这类没有本地文件的服务器）
+go run ./cmd/harness -mcp-add '{"name":"fs","description":"filesystem tools","command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","."]}'
+
+# 2) 从目录 / 单个 .json 安装；目录里有多个服务器就整批导入
+go run ./cmd/harness -mcp-install ./vendor/mcp/fs-server
+go run ./cmd/harness -mcp-install ./vendor/mcp          # 批量
+go run ./cmd/harness -mcp-add '<json>' -mcp-force       # 覆盖同名
+
+# 3) 看清状态：list 只读配置，test 会真的拉起进程并列出工具
+go run ./cmd/harness -mcp-list
+go run ./cmd/harness -mcp-test
+go run ./cmd/harness -mcp-remove fs
+```
+
+`server.json`（装到 `~/.ai_agent/mcp/servers/<name>/server.json`，或项目 `.mcp/<name>/server.json`）：
+
+```json
+{
+  "name": "fs",
+  "description": "filesystem tools for the workspace",
+  "command": "npx",
+  "args": ["-y", "@modelcontextprotocol/server-filesystem", "."],
+  "env": { "LOG_LEVEL": "warn" },
+  "timeout_seconds": 20,
+  "enabled": true
+}
+```
+
+- **加载顺序**：项目 `.mcp/`（`-mcp-dir`）→ `~/.ai_agent/mcp/servers/`，同名先到先得；
+- **工具形状**：参数 schema 用服务器给的 `inputSchema`（缺 `type` 时补 `object`），
+  返回内容把 `text` 拼起来，图片等二进制只留占位符，超过 8KB 截断；
+- **超时**：单次请求默认 15s（`timeout_seconds` 可调，上限 120s），超时/进程崩溃都会转成工具错误；
+- **安全**：`command` 会被直接 `exec`，装一个服务器等于信任它的代码——所以只能人工 CLI 安装，
+  run 中不会自动装；`enabled: false` 可先登记不启动。stdio 传输，远程 HTTP/SSE 尚未实现。
+
+配置格式与取舍见 [docs/mcp.md](docs/mcp.md)。
 
 ---
 

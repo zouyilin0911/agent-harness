@@ -19,6 +19,7 @@ import (
 	"github.com/zouyilin0911/ai_agent/internal/llm"
 	"github.com/zouyilin0911/ai_agent/internal/logx"
 	"github.com/zouyilin0911/ai_agent/internal/loop"
+	"github.com/zouyilin0911/ai_agent/internal/mcp"
 	"github.com/zouyilin0911/ai_agent/internal/memory"
 	"github.com/zouyilin0911/ai_agent/internal/sandbox"
 	"github.com/zouyilin0911/ai_agent/internal/schema"
@@ -43,6 +44,21 @@ func run() int {
 		reindex       bool
 		recall        string
 		skillsDir     string
+		skillsHome    string
+		skillsInstall string
+		skillsRemove  string
+		skillsStatus  string
+		skillsSmoke   string
+		skillsList    bool
+		skillsForce   bool
+		mcpDir        string
+		mcpHome       string
+		mcpInstall    string
+		mcpAdd        string
+		mcpRemove     string
+		mcpList       bool
+		mcpTest       bool
+		mcpForce      bool
 		configPath    string
 		envFile       string
 		modelOverride string
@@ -68,7 +84,22 @@ func run() int {
 	flag.IntVar(&memoryBudget, "memory-budget", 0, "char budget for injected long-term memory (0 = config/default)")
 	flag.BoolVar(&reindex, "reindex", false, "rebuild the derived memory index and exit")
 	flag.StringVar(&recall, "recall", "", "search long-term memory and exit")
-	flag.StringVar(&skillsDir, "skills-dir", "skills", "learned tools directory")
+	flag.StringVar(&skillsDir, "skills-dir", "skills", "project skills directory (highest precedence)")
+	flag.StringVar(&skillsHome, "skills-home", "", "installed skills directory (default ~/.ai_agent/skills)")
+	flag.StringVar(&skillsInstall, "skills-install", "", "install a skill from a directory, .zip/.tar.gz, http(s) URL or git repo, then exit")
+	flag.StringVar(&skillsRemove, "skills-remove", "", "remove an installed skill by name, then exit")
+	flag.StringVar(&skillsStatus, "skills-status", "", "override installed status: draft|validated|trusted")
+	flag.StringVar(&skillsSmoke, "skills-smoke", "", "JSON arguments for a smoke test after install (draft becomes validated)")
+	flag.BoolVar(&skillsList, "skills-list", false, "list skills in the project and installed directories, then exit")
+	flag.BoolVar(&skillsForce, "skills-force", false, "overwrite an existing skill when installing")
+	flag.StringVar(&mcpDir, "mcp-dir", ".mcp", "project mcp servers directory (highest precedence)")
+	flag.StringVar(&mcpHome, "mcp-home", "", "installed mcp directory (default ~/.ai_agent/mcp)")
+	flag.StringVar(&mcpInstall, "mcp-install", "", "install mcp server(s) from a directory or .json config, then exit")
+	flag.StringVar(&mcpAdd, "mcp-add", "", "register an mcp server from inline JSON, then exit")
+	flag.StringVar(&mcpRemove, "mcp-remove", "", "remove an installed mcp server by name, then exit")
+	flag.BoolVar(&mcpList, "mcp-list", false, "list configured mcp servers, then exit")
+	flag.BoolVar(&mcpTest, "mcp-test", false, "connect to every mcp server and print its tools, then exit")
+	flag.BoolVar(&mcpForce, "mcp-force", false, "overwrite an existing mcp server when installing")
 	flag.StringVar(&configPath, "config", "", "path to config.json")
 	flag.StringVar(&envFile, "env-file", "", "extra dotenv file to read the API key from")
 	flag.StringVar(&modelOverride, "model", "", "override the configured model")
@@ -143,6 +174,15 @@ func run() int {
 	if explicit["skills-dir"] {
 		override.Harness.SkillsDir = skillsDir
 	}
+	if explicit["skills-home"] {
+		override.Harness.SkillsHome = skillsHome
+	}
+	if explicit["mcp-dir"] {
+		override.Harness.MCPDir = mcpDir
+	}
+	if explicit["mcp-home"] {
+		override.Harness.MCPHome = mcpHome
+	}
 	cfg = config.Merge(cfg, override)
 	maxSteps = cfg.Harness.MaxSteps
 	maxTokens = cfg.Harness.MaxTokens
@@ -153,9 +193,14 @@ func run() int {
 	memoryDir = cfg.Harness.MemoryDir
 	memoryBudget = cfg.Harness.MemoryBudgetChars
 	skillsDir = cfg.Harness.SkillsDir
+	skillsHome = cfg.Harness.SkillsHome
+	mcpDir = cfg.Harness.MCPDir
+	mcpHome = cfg.Harness.MCPHome
 
-	if strings.TrimSpace(task) == "" && !interactive && !dagDemo && !reindex && recall == "" {
-		fmt.Fprintln(os.Stderr, "task is required (or use -interactive / -i)")
+	if strings.TrimSpace(task) == "" && !interactive && !dagDemo && !reindex && recall == "" &&
+		!skillsList && skillsInstall == "" && skillsRemove == "" &&
+		!mcpList && !mcpTest && mcpInstall == "" && mcpAdd == "" && mcpRemove == "" {
+		fmt.Fprintln(os.Stderr, "task is required (or use -interactive / -i; skill management: -skills-install / -skills-list; mcp: -mcp-add / -mcp-list / -mcp-test)")
 		return 1
 	}
 
@@ -179,6 +224,51 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "invalid skills-dir: %v\n", err)
 		return 1
 	}
+	resolvedSkillsHome, err := resolveSkillsHome(skillsHome, explicit["skills-home"])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid skills-home: %v\n", err)
+		return 1
+	}
+	resolvedMCPDir, err := filepath.Abs(mcpDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid mcp-dir: %v\n", err)
+		return 1
+	}
+	resolvedMCPHome, err := resolveMCPHome(mcpHome, explicit["mcp-home"])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid mcp-home: %v\n", err)
+		return 1
+	}
+
+	// MCP 管理同样是纯本地动作：不拉起 LLM、事件总线或记忆索引。
+	if mcpInstall != "" || mcpAdd != "" || mcpRemove != "" || mcpList || mcpTest {
+		return runMCPCommand(mcpCommand{
+			Install: mcpInstall,
+			Add:     mcpAdd,
+			Remove:  mcpRemove,
+			List:    mcpList,
+			Test:    mcpTest,
+			Force:   mcpForce,
+			Home:    resolvedMCPHome,
+			Project: resolvedMCPDir,
+			WorkDir: resolvedWorkDir,
+		})
+	}
+
+	// 技能管理是纯本地动作：安装 / 删除 / 列举都不该拉起 LLM、事件总线或记忆索引。
+	if skillsInstall != "" || skillsRemove != "" || skillsList {
+		return runSkillsCommand(skillsCommand{
+			Install: skillsInstall,
+			Remove:  skillsRemove,
+			List:    skillsList,
+			Force:   skillsForce,
+			Status:  skillsStatus,
+			Smoke:   skillsSmoke,
+			Home:    resolvedSkillsHome,
+			Project: resolvedSkillsDir,
+		})
+	}
+
 	if err := os.MkdirAll(resolvedWorkDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "create work directory failed: %v\n", err)
 		return 1
@@ -189,6 +279,7 @@ func run() int {
 		return 1
 	}
 	defer logx.Close()
+	logx.Infof(context.Background(), "terminal: %s", termio.DebugInfo())
 
 	factStore, err := memory.NewFactStore(resolvedMemoryDir)
 	if err != nil {
@@ -288,7 +379,21 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "init sandbox failed: %v\n", err)
 		return 1
 	}
-	builtins := tools.NewBuiltinSet(resolvedWorkDir, runner)
+	// 软件自己的运行目录单独放行：技能与记忆可读写（覆盖/移动/删除要人工确认），
+	// 日志与事件目录只读——agent 不该篡改自己的审计轨迹。
+	appScopes := []tools.Scope{
+		{Dir: resolvedSkillsHome, Label: "skills", Writable: true, Sensitive: true},
+		{Dir: resolvedMemoryDir, Label: "memory", Writable: true, Sensitive: true},
+		{Dir: resolvedDataDir, Label: "data"},
+	}
+	scopeSet, err := tools.NewScopes(resolvedWorkDir, appScopes...)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "init file scopes failed: %v\n", err)
+		return 1
+	}
+	logx.Infof(logCtx, "file scopes: %s", scopeSet.Describe())
+
+	builtins := tools.NewBuiltinSetWithScopes(resolvedWorkDir, appScopes, runner)
 	registry := tools.NewRegistry()
 	for _, tool := range builtins {
 		if err := registry.Register(tool); err != nil {
@@ -297,7 +402,12 @@ func run() int {
 		}
 	}
 
-	learned, err := skills.LoadDirWithRunner(resolvedSkillsDir, resolvedWorkDir, runner)
+	// 加载顺序：项目目录 skills/（开发期覆盖）→ 软件安装目录 ~/.ai_agent/skills。
+	roots := skillRoots(resolvedSkillsDir, resolvedSkillsHome)
+	for _, root := range roots {
+		logx.Infof(logCtx, "skills root: %s (%s)", root.Dir, root.Label)
+	}
+	learned, err := skills.LoadRoots(roots, resolvedWorkDir, runner)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "load learned tools failed: %v\n", err)
 		return 1
@@ -311,17 +421,60 @@ func run() int {
 		learnedNames = append(learnedNames, skill.Name())
 	}
 	logx.Infof(logCtx, "loaded %d learned tools: %v", len(learnedNames), learnedNames)
+
+	// 已加载技能建索引：system prompt 里列出来，read_skill 按名字读 SKILL.md。
+	// 文件类内置工具只放行了软件运行目录，但技能文档仍然需要按名字定位，
+	// 有 read_skill 就不必让模型自己拼绝对路径。
+	catalog := skills.NewCatalog(learned)
+	if catalog.Len() > 0 {
+		if err := registry.Register(skills.NewReadSkillTool(catalog)); err != nil {
+			fmt.Fprintf(os.Stderr, "register read_skill failed: %v\n", err)
+			return 1
+		}
+		logx.Infof(logCtx, "read_skill enabled: %d skills readable", catalog.Len())
+	}
+
+	// MCP 服务器：启动时逐个拉起 + 握手，把 tools/list 注册成 mcp_<server>_<tool>。
+	// 单个服务器失败只记日志，不阻塞整个 run。
+	mcpServers, err := mcp.LoadServers(mcpRoots(resolvedMCPDir, resolvedMCPHome))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "load mcp servers failed: %v\n", err)
+		return 1
+	}
+	connected, mcpFailures := mcp.Connect(ctx, mcpServers, resolvedWorkDir)
+	defer mcp.CloseAll(connected)
+	for _, failure := range mcpFailures {
+		logx.Errorf(logCtx, "mcp: %s unavailable: %v", failure.Server.Name, failure.Err)
+	}
+	mcpToolCount := 0
+	for _, entry := range connected {
+		for _, tool := range entry.Tools {
+			if err := registry.Register(tool); err != nil {
+				logx.Errorf(logCtx, "mcp: register %s failed: %v", tool.Name(), err)
+				continue
+			}
+			mcpToolCount++
+		}
+	}
+	if len(connected) > 0 || len(mcpFailures) > 0 {
+		logx.Infof(logCtx, "mcp: %d servers connected, %d tools registered, %d failed",
+			len(connected), mcpToolCount, len(mcpFailures))
+	}
 	if learn {
-		createTool := skills.NewCreateTool(resolvedSkillsDir, runner, "run:"+runID)
+		// create_tool 也写到软件安装目录：学到的能力不该绑在某次 run 的工作目录上。
+		createTool := skills.NewCreateTool(resolvedSkillsHome, runner, "run:"+runID)
 		if err := registry.Register(createTool); err != nil {
 			fmt.Fprintf(os.Stderr, "register create_tool failed: %v\n", err)
 			return 1
 		}
-		logx.Infof(logCtx, "create_tool enabled: skills_dir=%s", resolvedSkillsDir)
+		logx.Infof(logCtx, "create_tool enabled: skills_home=%s", resolvedSkillsHome)
 	}
 
+	// prompt 附加段：可访问目录 + 已安装技能索引 + MCP 服务器索引（空的段会被丢掉）。
+	promptExtras := joinPromptExtras(scopeSet.Prompt(), catalog.PromptSection(), mcp.PromptSection(connected))
+
 	if dag {
-		summary, err := runDAGMode(ctx, bus, runID, task, model, resolvedWorkDir, provider, registry, maxSteps, maxTokens, fake, logCtx)
+		summary, err := runDAGMode(ctx, bus, runID, task, model, resolvedWorkDir, provider, registry, maxSteps, maxTokens, fake, logCtx, promptExtras)
 		if err != nil {
 			logx.Errorf(logCtx, "dag run failed: %v", err)
 			fmt.Fprintf(os.Stderr, "dag run failed: %v\n", err)
@@ -332,6 +485,9 @@ func run() int {
 	}
 
 	systemPrompt := fmt.Sprintf("you are a minimal ai agent harness running in %s. use the provided tools to complete the task; when finished, call finish with a concise summary. all file paths are relative to the working directory and must not escape it.%s", resolvedWorkDir, networkGuidance(serverTools))
+	if promptExtras != "" {
+		systemPrompt += "\n\n" + promptExtras
+	}
 	memorySnapshot, err := factStore.Snapshot(context.Background(), memoryBudget)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "load memory snapshot failed: %v\n", err)
@@ -673,4 +829,15 @@ func envFileCandidates(explicit string) []string {
 		add(p)
 	}
 	return out
+}
+
+// joinPromptExtras 把若干 prompt 附加段拼起来，空的段直接丢掉。
+func joinPromptExtras(parts ...string) string {
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			kept = append(kept, trimmed)
+		}
+	}
+	return strings.Join(kept, "\n\n")
 }

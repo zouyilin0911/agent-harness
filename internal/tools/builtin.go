@@ -84,16 +84,28 @@ func (s *turnState) markDeclinedExec(command string) {
 
 // NewBuiltinSet 返回内置工具：read_file / write_file / list_dir / rename_file /
 // delete_file / exec / finish。
-// 文件类工具被限制在 root 内；delete_file 与"执行本轮写出的程序"都要求人工确认
+// 文件类工具被限制在工作区内；delete_file 与"执行本轮写出的程序"都要求人工确认
 // （见 tools.Approver）；exec 通过 runner 执行。
 func NewBuiltinSet(root string, runner sandbox.Runner) []Tool {
+	return NewBuiltinSetWithScopes(root, nil, runner)
+}
+
+// NewBuiltinSetWithScopes 同 NewBuiltinSet，但额外放行软件自己的运行目录
+// （技能目录 / 记忆目录 / 数据目录）：
+//   - 这些目录里的**读**不受工作区限制，写要按 Scope.Writable 判断；
+//   - Sensitive 的目录覆盖已有文件 / 移动 / 删除都要人工确认，非交互模式 fail closed。
+func NewBuiltinSetWithScopes(workDir string, extra []Scope, runner sandbox.Runner) []Tool {
+	scopes, err := NewScopes(workDir, extra...)
+	if err != nil {
+		scopes = mustScopes(workDir)
+	}
 	state := newTurnState()
 	return []Tool{
-		newReadFileTool(root),
-		newWriteFileTool(root, state),
-		newListDirTool(root),
-		newRenameFileTool(root),
-		newDeleteFileTool(root),
+		newReadFileToolWithScopes(scopes),
+		newWriteFileToolWithScopes(scopes, state),
+		newListDirToolWithScopes(scopes),
+		newRenameFileToolWithScopes(scopes),
+		newDeleteFileToolWithScopes(scopes),
 		newExecTool(runner, state),
 		newFinishTool(),
 	}
@@ -120,23 +132,25 @@ func (finishTool) Execute(_ context.Context, args map[string]any) Result {
 	return Result{Content: summary, Data: map[string]any{"finished": true}}
 }
 
-type readFileTool struct{ root string }
+type readFileTool struct{ scopes *Scopes }
 
-func newReadFileTool(root string) Tool { return &readFileTool{root: root} }
+func newReadFileTool(root string) Tool { return &readFileTool{scopes: mustScopes(root)} }
+
+func newReadFileToolWithScopes(scopes *Scopes) Tool { return &readFileTool{scopes: scopes} }
 
 func (*readFileTool) Name() string { return "read_file" }
 func (*readFileTool) Description() string {
-	return "read a text file inside the working directory and return its contents."
+	return "read a text file inside the working directory or the software runtime directories (see accessible directories), and return its contents."
 }
 func (*readFileTool) Parameters() json.RawMessage {
-	return json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"file path relative to the working directory"}},"required":["path"]}`)
+	return json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"file path relative to the working directory, or an absolute path inside an accessible directory"}},"required":["path"]}`)
 }
 func (t *readFileTool) Execute(_ context.Context, args map[string]any) Result {
 	path, err := stringArg(args, "path")
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
 	}
-	full, err := resolvePath(t.root, path)
+	full, _, err := t.scopes.Resolve(path)
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
 	}
@@ -157,12 +171,16 @@ func (t *readFileTool) Execute(_ context.Context, args map[string]any) Result {
 }
 
 type writeFileTool struct {
-	root  string
-	state *turnState
+	scopes *Scopes
+	state  *turnState
 }
 
 func newWriteFileTool(root string, state *turnState) Tool {
-	return &writeFileTool{root: root, state: state}
+	return &writeFileTool{scopes: mustScopes(root), state: state}
+}
+
+func newWriteFileToolWithScopes(scopes *Scopes, state *turnState) Tool {
+	return &writeFileTool{scopes: scopes, state: state}
 }
 
 func (t *writeFileTool) Reset() {
@@ -173,12 +191,12 @@ func (t *writeFileTool) Reset() {
 
 func (*writeFileTool) Name() string { return "write_file" }
 func (*writeFileTool) Description() string {
-	return "create or overwrite a text file inside the working directory, creating parent directories as needed."
+	return "create or overwrite a text file inside the working directory (or an accessible software directory), creating parent directories as needed. writing into a software directory may require human confirmation."
 }
 func (*writeFileTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}`)
 }
-func (t *writeFileTool) Execute(_ context.Context, args map[string]any) Result {
+func (t *writeFileTool) Execute(ctx context.Context, args map[string]any) Result {
 	path, err := stringArg(args, "path")
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
@@ -191,9 +209,26 @@ func (t *writeFileTool) Execute(_ context.Context, args map[string]any) Result {
 	if !ok {
 		return Result{Content: "content argument must be a string", IsError: true}
 	}
-	full, err := resolvePath(t.root, path)
+	full, scope, err := t.scopes.Resolve(path)
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
+	}
+	if !scope.Writable {
+		return Result{Content: fmt.Sprintf("write rejected: %s directory %s is read-only", scope.Label, scope.Dir), IsError: true}
+	}
+	if scope.Sensitive {
+		if _, statErr := os.Lstat(full); statErr == nil {
+			// 覆盖软件目录里的既有文件算敏感操作：新增文件放行，改已有的要点头。
+			if !Confirm(ctx, fmt.Sprintf("overwrite existing file %s in %s?", path, scope.Label)) {
+				return Result{
+					Content: fmt.Sprintf("write canceled: overwriting %s in %s requires human confirmation and none was granted. The file was NOT modified. Create a new file instead, or ask the user.", path, scope.Label),
+					IsError: true,
+					Data:    map[string]any{"declined": true, "scope": scope.Label, "path": full},
+				}
+			}
+		} else if !os.IsNotExist(statErr) {
+			return Result{Content: fmt.Sprintf("stat target failed: %v", statErr), IsError: true}
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return Result{Content: fmt.Sprintf("create directory failed: %v", err), IsError: true}
@@ -208,8 +243,8 @@ func (t *writeFileTool) Execute(_ context.Context, args map[string]any) Result {
 	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
 		return Result{Content: fmt.Sprintf("write file failed: %v", err), IsError: true}
 	}
-	if t.state != nil {
-		if rel, err := filepath.Rel(t.root, full); err == nil {
+	if t.state != nil && sameDir(scope.Dir, t.scopes.Primary().Dir) {
+		if rel, err := filepath.Rel(t.scopes.Primary().Dir, full); err == nil {
 			t.state.markWritten(rel)
 		}
 	}
@@ -219,16 +254,18 @@ func (t *writeFileTool) Execute(_ context.Context, args map[string]any) Result {
 	}
 }
 
-type listDirTool struct{ root string }
+type listDirTool struct{ scopes *Scopes }
 
-func newListDirTool(root string) Tool { return &listDirTool{root: root} }
+func newListDirTool(root string) Tool { return &listDirTool{scopes: mustScopes(root)} }
+
+func newListDirToolWithScopes(scopes *Scopes) Tool { return &listDirTool{scopes: scopes} }
 
 func (*listDirTool) Name() string { return "list_dir" }
 func (*listDirTool) Description() string {
-	return "list the direct children of a directory inside the working directory, one per line as \"name size mode\"; directories end with /. path defaults to the working directory root."
+	return "list the direct children of a directory inside the working directory or an accessible software directory, one per line as \"name size mode\"; directories end with /. path defaults to the working directory root."
 }
 func (*listDirTool) Parameters() json.RawMessage {
-	return json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"directory path relative to the working directory, defaults to ."}}}`)
+	return json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"directory path relative to the working directory, or an absolute path inside an accessible directory; defaults to ."}}}`)
 }
 func (t *listDirTool) Execute(_ context.Context, args map[string]any) Result {
 	path := "."
@@ -241,7 +278,7 @@ func (t *listDirTool) Execute(_ context.Context, args map[string]any) Result {
 			path = s
 		}
 	}
-	full, err := resolvePath(t.root, path)
+	full, _, err := t.scopes.Resolve(path)
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
 	}
@@ -272,18 +309,20 @@ func (t *listDirTool) Execute(_ context.Context, args map[string]any) Result {
 	return Result{Content: strings.Join(lines, "\n"), Data: map[string]any{"path": full, "count": len(lines)}}
 }
 
-type renameFileTool struct{ root string }
+type renameFileTool struct{ scopes *Scopes }
 
-func newRenameFileTool(root string) Tool { return &renameFileTool{root: root} }
+func newRenameFileTool(root string) Tool { return &renameFileTool{scopes: mustScopes(root)} }
+
+func newRenameFileToolWithScopes(scopes *Scopes) Tool { return &renameFileTool{scopes: scopes} }
 
 func (*renameFileTool) Name() string { return "rename_file" }
 func (*renameFileTool) Description() string {
-	return "rename or move a file inside the workspace"
+	return "rename or move a file inside the workspace or an accessible software directory; moving files in a software directory requires human confirmation"
 }
 func (*renameFileTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"from":{"type":"string","description":"source path relative to the working directory"},"to":{"type":"string","description":"destination path relative to the working directory"},"overwrite":{"type":"boolean","description":"overwrite the destination if it already exists, defaults to false"}},"required":["from","to"]}`)
 }
-func (t *renameFileTool) Execute(_ context.Context, args map[string]any) Result {
+func (t *renameFileTool) Execute(ctx context.Context, args map[string]any) Result {
 	from, err := stringArg(args, "from")
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
@@ -300,13 +339,26 @@ func (t *renameFileTool) Execute(_ context.Context, args map[string]any) Result 
 		}
 		overwrite = value
 	}
-	fromPath, err := resolvePath(t.root, from)
+	fromPath, fromScope, err := t.scopes.Resolve(from)
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
 	}
-	toPath, err := resolvePath(t.root, to)
+	toPath, toScope, err := t.scopes.Resolve(to)
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
+	}
+	for _, scope := range []Scope{fromScope, toScope} {
+		if !scope.Writable {
+			return Result{Content: fmt.Sprintf("rename rejected: %s directory %s is read-only", scope.Label, scope.Dir), IsError: true}
+		}
+	}
+	if (fromScope.Sensitive || toScope.Sensitive) &&
+		!Confirm(ctx, fmt.Sprintf("move %s -> %s in %s?", from, to, toScope.Label)) {
+		return Result{
+			Content: fmt.Sprintf("rename canceled: moving files in %s requires human confirmation and none was granted. Nothing was moved.", toScope.Label),
+			IsError: true,
+			Data:    map[string]any{"declined": true, "scope": toScope.Label},
+		}
 	}
 	toInfo, toStatErr := os.Lstat(toPath)
 	if toStatErr == nil && toInfo.Mode()&os.ModeSymlink != 0 {
@@ -333,17 +385,17 @@ func (t *renameFileTool) Execute(_ context.Context, args map[string]any) Result 
 	}
 }
 
-// deleteFileTool 删除工作目录内的文件（或空目录）。
+// deleteFileTool 删除允许目录内的文件（或空目录）。
 //
 // 三道闸：
-//  1. resolvePath 把路径锁在 root 内，并拒绝 symlink——不能借删除逃逸工作空间；
+//  1. Scopes.Resolve 把路径锁在允许范围内，并拒绝 symlink——不能借删除逃逸；
 //  2. 删除前必须通过 ctx 里的 Approver 人工确认；非交互模式没有 Approver，默认拒绝；
 //  3. 被用户拒绝过的路径在整个会话内持续有效：agent 再请求直接拒绝、不再弹确认，
 //     避免每轮都拿同一个文件来烦用户。只有用户自己明确再次提到该路径才解除。
 //
 // 故意不做递归删除：rm -rf 的语义不该由一个内置工具悄悄提供。
 type deleteFileTool struct {
-	root     string
+	scopes   *Scopes
 	mu       sync.Mutex
 	declined map[string]struct{} // 会话级拒绝名单（规范化绝对路径）
 }
@@ -353,12 +405,16 @@ type deleteFileTool struct {
 type Resettable interface{ Reset() }
 
 func newDeleteFileTool(root string) Tool {
-	return &deleteFileTool{root: root, declined: make(map[string]struct{})}
+	return &deleteFileTool{scopes: mustScopes(root), declined: make(map[string]struct{})}
+}
+
+func newDeleteFileToolWithScopes(scopes *Scopes) Tool {
+	return &deleteFileTool{scopes: scopes, declined: make(map[string]struct{})}
 }
 
 func (*deleteFileTool) Name() string { return "delete_file" }
 func (*deleteFileTool) Description() string {
-	return "delete one or more files (or empty directories) inside the working directory. Requires human confirmation; paths outside the workspace and symlinks are rejected. Does not support recursive deletion. If the user declines a path, do not ask again this session unless the user explicitly asks for that path."
+	return "delete one or more files (or empty directories) inside the workspace or an accessible software directory. Requires human confirmation; paths outside the allowed directories and symlinks are rejected. Does not support recursive deletion. If the user declines a path, do not ask again this session unless the user explicitly asks for that path."
 }
 
 // GrantDeletions 根据用户本轮输入解除拒绝：只有当输入里明确出现某个被拒路径
@@ -370,7 +426,7 @@ func (t *deleteFileTool) GrantDeletions(input string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for full := range t.declined {
-		rel, err := filepath.Rel(t.root, full)
+		rel, err := filepath.Rel(t.scopes.Primary().Dir, full)
 		if err != nil {
 			continue
 		}
@@ -433,9 +489,12 @@ func (t *deleteFileTool) Execute(ctx context.Context, args map[string]any) Resul
 	// 先把所有路径解析并校验完，确认前不做任何删除，避免删一半被拒。
 	resolved := make([]string, 0, len(rawPaths))
 	for _, p := range rawPaths {
-		full, err := resolvePath(t.root, p)
+		full, scope, err := t.scopes.Resolve(p)
 		if err != nil {
 			return Result{Content: err.Error(), IsError: true}
+		}
+		if !scope.Writable {
+			return Result{Content: fmt.Sprintf("delete rejected: %s directory %s is read-only", scope.Label, scope.Dir), IsError: true}
 		}
 		info, err := os.Lstat(full)
 		if err != nil {
