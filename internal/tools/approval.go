@@ -4,6 +4,11 @@ import "context"
 
 // Approver 是一次人工确认回调：给出提示文本，返回是否允许。
 // 由交互 REPL 注入；非交互模式不注入，危险操作默认拒绝。
+//
+// 这一层目前只有"问人 y/N"一种决策，且提示语由各工具自己拼。要做自动授权，
+// 按 docs/TODO.md #12 的三层拆分推进：风险校验（#11）产出 Risk →
+// Authorizer{Authorize(Request) (Decision)}（once/session/always）→ 策略匹配；
+// 工具只依赖 Authorizer，不再直接调 Confirm。
 type Approver func(prompt string) bool
 
 type approverKey struct{}

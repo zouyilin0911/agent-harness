@@ -123,6 +123,7 @@
   - system prompt 明确服务端工具名（`deepseek_web_search` / `deepseek_read_url`）并要求优先使用，
     避免模型误判"无联网工具"而写临时 Go 程序抓网页。
 - 未做：`tools.Tool.Annotations()` 权限标签与 allow/deny/ask 策略层；覆盖写、网络出站尚未纳入确认。
+  下一步拆成 #11（风险校验）与 #12（授权抽离），两件事做完才谈得上自动授权。
 
 ### [ ] 9. 凭据处理：脚本不要 source 整个 profile（安全）
 - **根因**：`init-config.sh` / `env-check.sh` / `llm-smoke.sh` / `run-task.sh` 里都写了 `source ~/.zsh_profile`，它会**重新执行** profile 里的 `export HUGGINGFACE_TOKEN=...` 和 `export TOKEN_HUB_APIKEY=...`，于是这两个明文凭据被导入了 shell 环境，进而被安全扫描标记进会话记录。
@@ -135,6 +136,49 @@
 - 字段：`step`、`messages`、`estimated_tokens`、`usage`（prompt/completion/total/server_tool_use）、
   `tool`、`is_error`、`clipped`、`output_bytes`、`dropped`/`tokens_before`/`tokens_after`（压缩）。
 - 与 #2 联动仍待做：交互模式下用彩色在终端实时展示这两类调用（工具=青色、LLM=蓝）。
+
+### [ ] 11. 沙箱风险校验：把"能不能做"和"要不要问"分开
+- **现状**：硬拒绝散在三个地方——`tools.Scopes.Resolve`（出允许目录 / symlink 逃逸）、
+  `delete_file`（拒 symlink、拒非空目录）、`write_file`（拒写穿 symlink、拒写只读 scope）；
+  "要不要问"则由各工具自己拼提示语调 `tools.Confirm`。两件事混在工具逻辑里。
+- **问题**：新增一个工具就得重抄一遍路径校验；策略想按"风险档"决策时拿不到结构化信息；
+  同一个动作在不同工具里叫法不同（删除/移动/覆盖/执行），无法统一审计。
+- **目标**：一次 `Check(ctx, action) (Risk, error)`，三态输出——
+  `denied`（硬拒绝，直接报错）/ `needs-approval`（有副作用，交由 #12 决策）/ `safe`（只读或无副作用，直接执行）。
+  `Risk` 至少包含：`Level`（low / medium / high）、`Category`（delete / overwrite / move / exec /
+  write-outside-workspace / network / mcp-call）、`Targets`、`Scope`（workspace / skills / memory / data）、
+  `Reversible`（能否回滚）。
+- **校验项**：出允许目录、symlink、递归删除、写只读 scope（以上 denied）；
+  覆盖既有文件、移动、执行本轮写出的程序、写软件运行目录、MCP 工具调用（以上 needs-approval）。
+  `exec` 目前只有白名单 + 元字符 + 超时，需补一层"命令涉及的路径"粗粒度 scope 校验。
+- **验收**：每个工具一张决策表单测（safe / needs-approval / denied 三态），新增工具必须经过同一个 `Check`。
+
+### [ ] 12. 申请授权：抽离 Authorizer，为自动授权铺路
+- **现状**：`internal/tools/approval.go` 只有一个 `Approver func(prompt string) bool` + `Confirm`（无回调即拒绝，
+  fail closed）。调用点：`delete_file` 全部删除、`write_file` 覆盖敏感目录既有文件、
+  `rename_file` 敏感目录移动、`exec` 执行本轮写出程序。交互模式由 `confirmApproval` 弹 y/N，非交互一律拒绝。
+- **为什么现在做不了自动授权**（三个耦合点）：
+  1. 决策写在工具里：想加"工作区内可回滚的删除自动放行"，得逐个工具改；
+  2. 请求只有一句字符串：没法按 tool / path / risk 做规则匹配，也无法审计"谁批的、批了什么"；
+  3. 决策只有 bool：缺少 `once / session / always` 的授权粒度，也没有持久化授权。
+- **目标**：三层拆开，工具只依赖中间的授权接口。
+  1. **风险校验层**（#11）：产出 `Risk`；
+  2. **授权层**：`Authorizer interface { Authorize(ctx, Request) (Decision, error) }`，
+     `Request{ID, Tool, Risk, Summary, Details, Targets, Preview}`（`Preview` 用于覆盖前展示前几行 / diff），
+     `Decision{Kind: allow|deny, Grant: once|session|always, Reason, DecidedBy}`；
+     实现：`InteractiveAuthorizer`（现有 y/N，行为不变）、`DenyAllAuthorizer`（非交互默认）、后续 `RuleAuthorizer` / `AutoAuthorizer`；
+  3. **策略层**：`Matcher{Tool, MCP, PathPattern, RiskLevel, Category}` → `allow / deny / ask`，按 tier 定优先级，
+     子 agent 的策略只能更严（与 `docs/architecture-v0.2.md` 的 policy 分层对齐）。
+- **落地顺序**：
+  - a. 抽离：`Confirm` 调用点全部改走 `Authorize`，默认行为保持"交互 y/N、非交互拒绝"，补决策矩阵单测；
+  - b. 统一展示 + 审计：请求渲染统一带目标路径 / 影响面 / 是否可回滚；每次决策写 `calls.jsonl`
+    （`kind: approval.request / approval.decision`），可按 run 复盘；
+  - c. 自动授权：`-auto` 档只放行"可回滚 + 工作区内"的 `needs-approval`，
+    出工作区 / 删除 / 执行 / MCP 调用仍问人或拒绝；持久授权存 `~/.ai_agent/approvals.json`
+    （key = tool + 目标模板 + 风险档，带过期时间），配 `-approvals list|revoke`；
+  - d. 覆盖面：MCP 工具调用（`mcp_*`）与网络出站纳入同一条链路，`exec` 的自写程序确认并入。
+- **验收**：默认不传 `-auto` 时行为与现在完全一致（回归）；`-auto` 的白名单/拒绝路径各有单测；
+  授权决策可在 `calls.jsonl` 查到；撤销持久授权后立即回到询问状态。
 
 ---
 
