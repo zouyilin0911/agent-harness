@@ -74,7 +74,7 @@ go run ./cmd/harness -task "read main.go, fix the failing test, then run go test
     "max_steps": 16,
     "max_tokens": 2000000,
     "context_limit": 120000,
-    "compact_at_tokens": 40000,
+    "compact_at_tokens": 84000,
     "compact_keep_recent": 10,
     "tool_result_chars": 6000,
     "data_dir": "runlog/ai-agent/var",
@@ -90,7 +90,7 @@ go run ./cmd/harness -task "read main.go, fix the failing test, then run go test
 
 > **两个预算别混用**：`max_tokens` 是整轮 run 的**累计**成本闸（每一步都要重发全量历史，
 > 累计用量通常是单次上下文的十几倍）；`context_limit` 才是**单次请求**的上下文闸，
-> 达到 `compact_at_tokens`（默认 40K）时会自动压缩历史。详见
+> 达到 `compact_at_tokens`（默认取窗口的 70%，120K 窗口即 84K）时会自动压缩历史。详见
 > [docs/token-budget.md](docs/token-budget.md)。
 
 ### 方式二：环境变量
@@ -122,7 +122,7 @@ export LLM_MODEL=deepseek-chat
 | `-max-steps` | 16 | 最大轮次 |
 | `-max-tokens` | 2000000 | 整轮 run 的**累计** token 预算（0 = 不限） |
 | `-context-limit` | 120000 | **单次请求**上下文估算上限（模型窗口闸，超了直接报错） |
-| `-compact-tokens` | 40000 | 单次请求估算超过该值就压缩历史（成本闸） |
+| `-compact-tokens` | 84000 | 单次请求估算超过该值就压缩历史（成本闸；默认 = 窗口 70%） |
 | `-tool-result-chars` | 6000 | 单条工具结果写入 memory 前的裁剪长度 |
 | `-web-search` | `deepseek` | 服务端联网工具：`deepseek`（免费）或 `off` |
 | `-dag` | false | 用 planner 拆任务、并行子 agent、汇总（super agent） |
@@ -180,8 +180,9 @@ bye
 `terminal: enabled=true stdout_tty=... TERM=...`，排查"为什么没颜色"先看它。
 着色只作用于 stderr/stdout，`app.log` 与 `calls.jsonl` 永远是纯文本。
 
-> 上下文满了会自动压缩：单次请求估算达到 `compact_at_tokens`（默认 40K）就丢弃最老的一段历史、
-> 换成一条摘要，详见 [docs/token-budget.md](docs/token-budget.md)。
+> 上下文满了会自动压缩：单次请求估算达到 `compact_at_tokens`（默认窗口 70%）就丢弃最老的一段历史、
+> 换成一条摘要。压缩不就地改写旧消息——前缀缓存是字节匹配，改写会让命中点永久前移。
+> 命中率与断裂检测见 [docs/cache-hit-rate-plan.md](docs/cache-hit-rate-plan.md)。
 
 ---
 

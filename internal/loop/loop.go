@@ -32,11 +32,15 @@ type Options struct {
 	ParentAgentID string
 	Model         string
 	SystemPrompt  string
-	Provider      llm.Provider
-	Tools         *tools.Registry
-	Memory        memory.Store
-	Bus           *event.Bus
-	MaxSteps      int
+	// EnvNotice 是会话级环境信息（工作目录、平台、日期），只在会话的第一条
+	// user 消息里注入一次，**不能**放进 SystemPrompt：SystemPrompt 是所有会话
+	// 共享的前缀，里面只要有随会话变化的值（cwd），跨会话就永远无法命中缓存。
+	EnvNotice string
+	Provider  llm.Provider
+	Tools     *tools.Registry
+	Memory    memory.Store
+	Bus       *event.Bus
+	MaxSteps  int
 	// MaxTokens 是本次 run 的**累计** token 预算（成本闸，0 表示不限）。
 	// 注意它不等于上下文长度：每一步都会重发全量历史，累计用量通常是
 	// 单次上下文的十几到二十几倍，所以两者必须分开配置。
@@ -63,10 +67,15 @@ type Options struct {
 const (
 	// DefaultContextLimit 是单次请求上下文估算上限的默认值（模型窗口闸）。
 	DefaultContextLimit = 120000
-	// DefaultCompactAtTokens 是默认压缩水位（成本闸）。
-	// 为什么远小于 ContextLimit：每多 1K 上下文，之后每一步都要重付一次，
-	// 实测平均上下文 27.7K 的 30 步会话就烧掉 87 万 token。
+	// DefaultResponseReserveTokens 是没显式配置 RequestMaxTokens 时，为输出预留的空间。
+	DefaultResponseReserveTokens = 8192
+	// DefaultCompactAtTokens 是默认压缩水位的绝对下限（成本闸）。
+	// 未显式配置时优先按 DefaultCompactThreshold 取窗口的 70%。
 	DefaultCompactAtTokens = 40000
+	// DefaultCompactThreshold 是默认压缩水位占上下文窗口的比例。
+	// 取 0.7 而不是更低：每次压缩都会重写历史、作废该请求的整段前缀缓存，
+	// 水位压得越低压缩越频繁，总成本反而更高（Codex 的 auto_compact_limit 同理）。
+	DefaultCompactThreshold = 0.7
 	// DefaultCompactKeepRecent 是压缩后默认保留的最近消息条数。
 	DefaultCompactKeepRecent = 10
 	// DefaultToolResultChars 是工具结果进入 memory 前的默认裁剪长度。
@@ -102,6 +111,13 @@ func (r *Result) ContextPercent() float64 {
 // DeepSeek 是 64 token 起；低于这个量的请求本来就进不了缓存，报警只会变噪音。
 const minPromptForCacheWarn = 1024
 
+// 缓存断裂判定阈值，口径对齐 Claude Code 的 cache break detection：
+// 命中数跌幅超过 5% 且绝对量超过 2000 token 才算真断裂。
+const (
+	cacheBreakMinTokens = 2000
+	cacheBreakRatio     = 0.05
+)
+
 // percent 把 [0,1] 的比率转成保留一位小数的百分数，便于直接写进日志与事件。
 func percent(rate float64) float64 {
 	return math.Round(rate*1000) / 10
@@ -114,6 +130,7 @@ type Engine struct {
 	parentAgentID     string
 	model             string
 	systemPrompt      string
+	envNotice         string
 	provider          llm.Provider
 	tools             *tools.Registry
 	memory            memory.Store
@@ -168,11 +185,29 @@ func New(opts Options) (*Engine, error) {
 		compactAt = int(float64(opts.ContextLimit) * opts.CompactThreshold)
 	}
 	if compactAt <= 0 {
-		compactAt = DefaultCompactAtTokens
+		compactAt = int(float64(opts.ContextLimit) * DefaultCompactThreshold)
+		if compactAt < DefaultCompactAtTokens {
+			compactAt = DefaultCompactAtTokens
+		}
 	}
 	if compactAt > opts.ContextLimit {
 		// 压缩水位不能高过硬上限，否则永远压不到能发出去的程度。
 		compactAt = opts.ContextLimit
+	}
+	// 水位还要给本次请求的输出留位置：压到水位后紧接着就要发请求，
+	// 输入占满窗口就没地方生成回复了。上限 = 窗口 - 输出预留 - 10% 缓冲。
+	reserve := opts.RequestMaxTokens
+	if reserve <= 0 {
+		reserve = DefaultResponseReserveTokens
+	}
+	ceiling := opts.ContextLimit - reserve - opts.ContextLimit/10
+	if floor := opts.ContextLimit / 2; ceiling < floor {
+		ceiling = floor
+	}
+	if compactAt > ceiling {
+		logx.Warnf(context.Background(), "compact waterline %d tokens is too close to context limit %d; clamped to %d (reserve %d for output)",
+			compactAt, opts.ContextLimit, ceiling, reserve)
+		compactAt = ceiling
 	}
 	keepRecent := opts.CompactKeepRecent
 	if keepRecent <= 0 {
@@ -188,6 +223,7 @@ func New(opts Options) (*Engine, error) {
 		parentAgentID:     opts.ParentAgentID,
 		model:             opts.Model,
 		systemPrompt:      opts.SystemPrompt,
+		envNotice:         opts.EnvNotice,
 		provider:          opts.Provider,
 		tools:             opts.Tools,
 		memory:            opts.Memory,
@@ -241,13 +277,22 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return e.fail(result, "canceled", fmt.Errorf("canceled: %w", err))
 	}
-	if err := e.memory.Append(ctx, schema.Message{Role: schema.RoleUser, Content: task}); err != nil {
+	// 会话级环境信息只在第一条 user 消息里注入一次：放进 system prompt 会让
+	// system prompt 随 cwd 变化，跨会话前缀永远对不上；每轮都注入则白烧 token。
+	content := task
+	if e.envNotice != "" {
+		if history, herr := e.memory.Messages(ctx); herr == nil && len(history) == 0 {
+			content = e.envNotice + "\n\n" + task
+		}
+	}
+	if err := e.memory.Append(ctx, schema.Message{Role: schema.RoleUser, Content: content}); err != nil {
 		return e.fail(result, "memory error", fmt.Errorf("append user message failed: %w", err))
 	}
 
 	lastKey := ""
 	repeats := 0
 	cacheMissWarned := false
+	prevCached := 0
 
 	for step := 1; step <= e.maxSteps; step++ {
 		result.Steps = step
@@ -301,6 +346,15 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 
 		result.Usage.Add(resp.Usage)
 		e.setUsage(result.Usage)
+
+		// 前缀缓存断裂检测：对话是 append-only，前缀只会变长，命中数理应单调
+		// 增长。命中数明显倒退，说明前缀在中途被改过——压缩重写了历史、工具集
+		// 变了、换了模型，或缓存 TTL 过期。口径对齐 Claude Code：跌幅 >5% 且
+		// 绝对量 >2000 token 才算断裂，避免小请求的抖动误报。
+		cacheBreak := prevCached >= cacheBreakMinTokens &&
+			prevCached-resp.Usage.CachedTokens > 0 &&
+			float64(prevCached-resp.Usage.CachedTokens)/float64(prevCached) > cacheBreakRatio
+
 		e.emit(schema.KindLLMResponse, map[string]any{
 			"step":              step,
 			"usage":             resp.Usage,
@@ -314,7 +368,15 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			"cached_tokens":            resp.Usage.CachedTokens,
 			"cache_hit_percent":        percent(resp.Usage.CacheHitRate()),
 			"cumulative_cache_percent": percent(result.Usage.CacheHitRate()),
+			"cache_break":              cacheBreak,
 		})
+		if cacheBreak {
+			logx.Warnf(e.logCtxOrBackground(), "cache break at step %d: cached tokens %d -> %d (prefix was rewritten mid-conversation; check whether a compaction just ran, or tools/model changed)",
+				step, prevCached, resp.Usage.CachedTokens)
+		}
+		if resp.Usage.PromptTokens > 0 {
+			prevCached = resp.Usage.CachedTokens
+		}
 		if resp.Usage.PromptTokens > 0 && resp.Usage.CachedTokens == 0 && !cacheMissWarned &&
 			result.Usage.PromptTokens >= minPromptForCacheWarn {
 			// 只在「已经跨过缓存门槛、却一次都没命中」时提示一次；第一次请求必然
@@ -462,43 +524,38 @@ func (e *Engine) prepareMessages(ctx context.Context) ([]schema.Message, int, in
 		return messages, len(history), estimated, nil
 	}
 
-	keep := e.compactKeepRecent
-	for attempt := 0; attempt < 2 && estimated > e.compactAt; attempt++ {
-		if attempt > 0 {
-			// 第一轮没压到位：激进一些，只留最近两条。
-			keep = keep / 2
-			if keep < 2 {
-				keep = 2
-			}
-		}
-		stats, cerr := memory.Compact(ctx, e.memory, memory.CompactPolicy{
-			TargetTokens:       e.compactAt,
-			KeepRecentMessages: keep,
-			ToolResultChars:    e.toolResultChars,
-		})
-		if cerr != nil {
-			logx.Warnf(e.logCtxOrBackground(), "compact history failed: %v", cerr)
-			break
-		}
-		if !stats.Compacted {
-			break
-		}
-		e.emit(schema.KindMemoryCompacted, map[string]any{
-			"dropped":       stats.Dropped,
-			"count_before":  stats.CountBefore,
-			"count_after":   stats.CountAfter,
-			"tokens_before": stats.TokensBefore,
-			"tokens_after":  stats.TokensAfter,
-			"keep_recent":   keep,
-		})
-		logx.Infof(e.logCtxOrBackground(), "compacted history: %d -> %d messages, %d -> %d tokens",
-			stats.CountBefore, stats.CountAfter, stats.TokensBefore, stats.TokensAfter)
+	// 只压一次。压缩本身会作废压缩点之后的全部前缀缓存，连做两轮等于白付两次
+	// 全价重算；压不到位宁可让上游的 context_limit 检查报错，也不反复改写历史。
+	stats, cerr := memory.Compact(ctx, e.memory, memory.CompactPolicy{
+		TargetTokens:       e.compactAt,
+		KeepRecentMessages: e.compactKeepRecent,
+	})
+	if cerr != nil {
+		logx.Warnf(e.logCtxOrBackground(), "compact history failed: %v", cerr)
+		return messages, len(history), estimated, nil
+	}
+	if !stats.Compacted {
+		return messages, len(history), estimated, nil
+	}
+	e.emit(schema.KindMemoryCompacted, map[string]any{
+		"dropped":       stats.Dropped,
+		"count_before":  stats.CountBefore,
+		"count_after":   stats.CountAfter,
+		"tokens_before": stats.TokensBefore,
+		"tokens_after":  stats.TokensAfter,
+		"keep_recent":   e.compactKeepRecent,
+	})
+	logx.Infof(e.logCtxOrBackground(), "compacted history: %d -> %d messages, %d -> %d tokens (next request pays one full-price prefill: the prefix is rewritten)",
+		stats.CountBefore, stats.CountAfter, stats.TokensBefore, stats.TokensAfter)
 
-		history, err = e.memory.Messages(ctx)
-		if err != nil {
-			return nil, 0, 0, fmt.Errorf("read memory after compaction failed: %w", err)
-		}
-		messages, estimated = build(history)
+	history, err = e.memory.Messages(ctx)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("read memory after compaction failed: %w", err)
+	}
+	messages, estimated = build(history)
+	if estimated > e.compactAt {
+		logx.Warnf(e.logCtxOrBackground(), "still above compact waterline after compaction: %d > %d tokens (history %d messages); tool output or a single long message dominates, consider lowering tool_result_chars",
+			estimated, e.compactAt, len(history))
 	}
 	return messages, len(history), estimated, nil
 }

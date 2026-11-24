@@ -25,8 +25,11 @@ const (
 	// compactMarker 是压缩摘要消息的固定前缀，用于识别"已经是摘要"的消息。
 	compactMarker = "[earlier conversation compacted"
 
-	defaultKeepRecent   = 10
-	defaultToolClip     = 1200
+	defaultKeepRecent = 10
+	// minKeepRecent 是压缩后至少原样保留的消息条数：一个完整的
+	// assistant(tool_calls) + tool(result) 对，或一次 user + assistant 往返。
+	// 再少就会拆散工具调用配对，或让模型丢掉"我刚刚在干什么"。
+	minKeepRecent       = 2
 	defaultHeaderChars  = 200
 	maxDigestUserAsks   = 12
 	maxDigestAssistants = 2
@@ -39,8 +42,6 @@ type CompactPolicy struct {
 	TargetTokens int
 	// KeepRecentMessages 是尾部原样保留的消息条数。
 	KeepRecentMessages int
-	// ToolResultChars 是尾部较旧工具结果保留的字符数。
-	ToolResultChars int
 	// HeaderChars 是摘要里每条用户请求保留的字符数。
 	HeaderChars int
 }
@@ -60,6 +61,12 @@ type CompactStats struct {
 // 压缩后的结构是：[摘要(user 消息)] + [最近 KeepRecentMessages 条]。
 // 切点会向前推进到非 tool 消息，保证不会出现"孤立的 tool 结果"（OpenAI 协议
 // 要求 role=tool 必须紧跟带 tool_calls 的 assistant）。
+//
+// **不修改任何已有消息的内容**，这是缓存约束：provider 的前缀缓存按字节匹配，
+// 就地改写旧消息会让命中点永久前移，之后每一轮都要从被改写的位置重算。所以这里
+// 只做「移除 + 摘要」，不做「裁剪 + 覆盖」——旧消息要么原样进窗口，要么被折进摘要。
+// 代价是压缩那一次必然丢掉压缩点之后的前缀（无法避免，Claude Code 的 compaction
+// 也一样），因此压缩频率要低，见 loop 的 compactAt 水位。
 func Compact(ctx context.Context, store Store, policy CompactPolicy) (CompactStats, error) {
 	if store == nil {
 		return CompactStats{}, errors.New("memory: store is required")
@@ -89,15 +96,13 @@ func Compact(ctx context.Context, store Store, policy CompactPolicy) (CompactSta
 		keep = defaultKeepRecent
 	}
 
-	toolClip := policy.ToolResultChars
-	if toolClip <= 0 {
-		toolClip = defaultToolClip
-	}
-
+	// 条数不够切窗口（总量超标但消息很少）：把窗口压到最小，其余折进摘要。
+	// 这里不能退化成「就地裁剪」——那正是要避免的前缀破坏。
 	if keep >= len(msgs) {
-		// 条数不多但单条很大（典型：一次 read_file 读了 1 MiB）。
-		// 这时切窗口没有意义，只能裁剪已有工具结果。
-		return trimInPlace(ctx, rewriter, msgs, toolClip, stats)
+		keep = minKeepRecent
+	}
+	if keep >= len(msgs) {
+		return stats, nil
 	}
 
 	cut := len(msgs) - keep
@@ -105,34 +110,18 @@ func Compact(ctx context.Context, store Store, policy CompactPolicy) (CompactSta
 		cut++
 	}
 	if cut == 0 || cut >= len(msgs) {
-		return trimInPlace(ctx, rewriter, msgs, toolClip, stats)
+		return stats, nil
 	}
 
 	head := msgs[:cut]
 	tail := make([]schema.Message, len(msgs)-cut)
 	copy(tail, msgs[cut:])
 
-	// 最后两条保持原样（通常是刚发生的 assistant + tool），更早的做裁剪。
-	for i := 0; i < len(tail)-2; i++ {
-		if tail[i].Role != schema.RoleTool {
-			continue
-		}
-		if clipped, ok := ClipToolResult(tail[i].Content, toolClip); ok {
-			tail[i].Content = clipped
-		}
-	}
-	// 服务端联网工具的 signature 里带着整页正文，同样只在最近两步保留。
-	for i := 0; i < len(tail)-2; i++ {
-		tail[i].ServerToolCalls = nil
-		tail[i].Annotations = nil
-	}
-
-	digest := schema.Message{
+	out := make([]schema.Message, 0, len(tail)+1)
+	out = append(out, schema.Message{
 		Role:    schema.RoleUser,
 		Content: buildDigest(head, policy),
-	}
-	out := make([]schema.Message, 0, len(tail)+1)
-	out = append(out, digest)
+	})
 	out = append(out, tail...)
 
 	if err := rewriter.Replace(ctx, out); err != nil {
@@ -141,39 +130,6 @@ func Compact(ctx context.Context, store Store, policy CompactPolicy) (CompactSta
 
 	stats.Compacted = true
 	stats.Dropped = len(head)
-	stats.CountAfter = len(out)
-	stats.TokensAfter = estimateMessagesTokens(out)
-	return stats, nil
-}
-
-// trimInPlace 在「条数不够切窗口」时就地裁剪：只动旧的工具结果与服务端工具载荷。
-//
-// 这是单条消息过大（一次 read_file 读满 1 MiB）时的兜底手段。
-func trimInPlace(ctx context.Context, rewriter Rewriter, msgs []schema.Message, toolClip int, stats CompactStats) (CompactStats, error) {
-	out := make([]schema.Message, len(msgs))
-	copy(out, msgs)
-
-	changed := 0
-	for i := 0; i < len(out)-2; i++ {
-		if out[i].Role == schema.RoleTool {
-			if clipped, ok := ClipToolResult(out[i].Content, toolClip); ok {
-				out[i].Content = clipped
-				changed++
-			}
-		}
-		if len(out[i].ServerToolCalls) > 0 || len(out[i].Annotations) > 0 {
-			out[i].ServerToolCalls = nil
-			out[i].Annotations = nil
-			changed++
-		}
-	}
-	if changed == 0 {
-		return stats, nil
-	}
-	if err := rewriter.Replace(ctx, out); err != nil {
-		return stats, err
-	}
-	stats.Compacted = true
 	stats.CountAfter = len(out)
 	stats.TokensAfter = estimateMessagesTokens(out)
 	return stats, nil

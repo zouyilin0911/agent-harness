@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -484,10 +485,12 @@ func run() int {
 		return 0
 	}
 
-	systemPrompt := fmt.Sprintf("you are a minimal ai agent harness running in %s. use the provided tools to complete the task; when finished, call finish with a concise summary. all file paths are relative to the working directory and must not escape it.%s", resolvedWorkDir, networkGuidance(serverTools))
-	if promptExtras != "" {
-		systemPrompt += "\n\n" + promptExtras
-	}
+	// 分层顺序即缓存顺序：越靠前越稳定，改动点之后的前缀全部失效。
+	// 身份/规则（跨会话常量）→ 记忆快照（同项目稳定）→ 技能与 MCP 目录
+	// （装/卸载技能或连上新的 MCP 就会变，压在最靠后的位置，少波及前面的段）。
+	// 工作目录、平台、日期不进 system prompt：它们随会话变化，放进第一条
+	// user 消息（EnvNotice）即可，否则跨会话永远无法命中缓存。
+	systemPrompt := "you are a minimal ai agent harness. use the provided tools to complete the task; when finished, call finish with a concise summary. all file paths are relative to the working directory shown in the <environment> block of the first user message and must not escape it." + networkGuidance(serverTools)
 	memorySnapshot, err := factStore.Snapshot(context.Background(), memoryBudget)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "load memory snapshot failed: %v\n", err)
@@ -496,6 +499,12 @@ func run() int {
 	if memorySnapshot != "" {
 		systemPrompt += "\n\n" + memorySnapshot
 	}
+	if promptExtras != "" {
+		systemPrompt += "\n\n" + promptExtras
+	}
+	// 会话级环境信息：只在第一条 user 消息里出现一次。
+	envNotice := fmt.Sprintf("<environment>\ncwd: %s\nplatform: %s\ndate: %s\n</environment>",
+		resolvedWorkDir, runtime.GOOS, time.Now().Format("2006-01-02"))
 	logx.Infof(logCtx, "memory: root=%s data_index=%s injected_chars=%d index_scanned=%d",
 		factStore.Root(), memIndex.Dir(), len(memorySnapshot), indexStats.Scanned)
 	if err := registry.Register(tools.NewMemoryNoteTool(factStore, runID)); err != nil {
@@ -511,6 +520,7 @@ func run() int {
 		AgentID:           "main",
 		Model:             model,
 		SystemPrompt:      systemPrompt,
+		EnvNotice:         envNotice,
 		Provider:          provider,
 		Tools:             registry,
 		Memory:            store,

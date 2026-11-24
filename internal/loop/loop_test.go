@@ -254,3 +254,56 @@ func TestEngineDetectsStuckLoop(t *testing.T) {
 		t.Fatalf("last event = %v, want %s", kinds, schema.KindRunError)
 	}
 }
+
+// EnvNotice 必须只出现在会话的第一条 user 消息里。
+// 放进 system prompt 会让它随 cwd 变化，跨会话前缀就永远对不上；
+// 每条消息都注入则白烧 token。
+func TestEnvNoticeInjectedOnceAtSessionStart(t *testing.T) {
+	root := t.TempDir()
+	finish := func(summary string) llm.Response {
+		return llm.Response{
+			Message: schema.Message{
+				Role:      schema.RoleAssistant,
+				ToolCalls: []schema.ToolCall{{Name: tools.FinishToolName, Arguments: map[string]any{"summary": summary}}},
+			},
+			Usage: schema.Usage{PromptTokens: 100, CompletionTokens: 10, TotalTokens: 110},
+		}
+	}
+	engine, store, _ := newTestEngine(t, llm.NewFakeProvider(finish("one"), finish("two")), root)
+
+	env := "<environment>\ncwd: /tmp/ws\ndate: 2026-11-24\n</environment>"
+	engine.envNotice = env
+	ctx := context.Background()
+
+	if _, err := engine.Run(ctx, "first task"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	msgs, err := store.Messages(ctx)
+	if err != nil {
+		t.Fatalf("messages: %v", err)
+	}
+	if len(msgs) == 0 || !strings.HasPrefix(msgs[0].Content, env) {
+		t.Fatalf("first message missing env notice: %+v", msgs[0])
+	}
+	if !strings.Contains(msgs[0].Content, "first task") {
+		t.Fatalf("task text lost: %q", msgs[0].Content)
+	}
+	if strings.Contains(engine.systemPrompt, "cwd:") {
+		t.Fatalf("system prompt must stay session-independent: %q", engine.systemPrompt)
+	}
+
+	// 第二轮：历史已存在，不应再次注入。
+	before := len(msgs)
+	if _, err := engine.Run(ctx, "second task"); err != nil {
+		t.Fatalf("second Run: %v", err)
+	}
+	msgs, err = store.Messages(ctx)
+	if err != nil {
+		t.Fatalf("messages: %v", err)
+	}
+	for _, msg := range msgs[before:] {
+		if strings.Contains(msg.Content, "<environment>") {
+			t.Fatalf("env notice injected twice: %q", msg.Content)
+		}
+	}
+}

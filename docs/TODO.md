@@ -1,6 +1,7 @@
 # TODO / 待办清单
 
-> 最后更新 2026-11-24。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项，P2 是代码审查 backlog。
+> 最后更新 2026-11-24。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项（另有「P1 缓存治理」一节
+> 记录缓存命中率的剩余步骤），P2 是代码审查 backlog。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成。
 
 ## 本轮完成（2026-11-24）
@@ -14,6 +15,10 @@
 - [x] **MCP 客户端**：`server.json` 配置 + stdio JSON-RPC（initialize / tools/list / tools/call），
   工具注册成 `mcp_<server>_<tool>`；`-mcp-add / -mcp-install / -mcp-list / -mcp-test / -mcp-remove`。
   远程 HTTP/SSE 未做，见 [mcp.md](mcp.md)。
+- [x] **缓存命中率治理**：见 [cache-hit-rate-plan.md](cache-hit-rate-plan.md)（调研见
+  [research/08-cache-hit-rate.md](research/08-cache-hit-rate.md)）。打点（`cached_tokens` / 命中率）、
+  system prompt 去掉 cwd、压缩不再就地改写历史、水位 33% → 70%、cache break 告警 + `scripts/cache-report.sh`。
+  剩余项见 #13–#17。
 
 ## 本轮完成（2026-11-23）
 
@@ -179,6 +184,63 @@
   - d. 覆盖面：MCP 工具调用（`mcp_*`）与网络出站纳入同一条链路，`exec` 的自写程序确认并入。
 - **验收**：默认不传 `-auto` 时行为与现在完全一致（回归）；`-auto` 的白名单/拒绝路径各有单测；
   授权决策可在 `calls.jsonl` 查到；撤销持久授权后立即回到询问状态。
+
+---
+
+## P1（缓存治理剩余，2026-11-24）
+
+> 方案与取舍见 [cache-hit-rate-plan.md](cache-hit-rate-plan.md)。P0/P1/P2.1/P2.3/P4 已完成，
+> 下面是从「已止血」走到「真省」的四步。**共同前提：先拿到真实基线（#16）再动手**，
+> 否则改完也不知道有没有用。
+
+### [x] 13. 缓存观测与断裂告警
+
+- [x] `schema.Usage` 增 `CachedTokens` / `CacheWriteTokens` / `CacheHitRate()`，`Add()` 累加；
+      `openai.go` 四路归一（OpenAI details → Anthropic cache_read → DeepSeek hit → `prompt - miss` 反推）。
+- [x] 单步/累计命中率写 `llm.response` 事件与 `calls.jsonl`；run 结束打汇总行；CLI 汇总加 `cache:` 行。
+- [x] cache break 检测（跌幅 >5% 且 >2000 token）→ warn + `cache_break` 事件字段。
+- [x] `scripts/cache-report.sh`：每步命中率曲线 + 累计 + 断裂点。
+
+### [ ] 14. 压缩改成 append-only + 读时投影（P2.2）
+
+- **现状**：`Compact()` 用 `Rewriter.Replace` 重写消息数组，压缩那一次前缀必然失效
+  （已保证只失效一次、不就地改旧消息）。
+- **目标**：原始消息只追加；压缩时写一条 `memory.compacted` 事件（digest 文本 + 被折叠的 seq 范围），
+  `Messages()` 读时投影成 `[digest] + [未折叠消息]`。对齐 DeepSeek Harness 的 `surfaceOp: replace`
+  ——**日志是唯一真源，模型看到的是投影**。
+- **收益**：压缩后原文仍可回溯（排查"为什么模型忘了需求"），且未来可做"按需展开旧区间"。
+- **成本**：memory 接口要加投影层，`JSONLStore` / `MemStore` / recall 索引都要跟着改；影响面最大。
+- **验收**：同一 run 压缩后 `Messages()` 与旧行为等价（条数/内容），但 `messages.jsonl` 里原始条数不减；
+  `memory_recall` 仍能召回被折叠区间的原文。
+
+### [ ] 15. 大工具结果 spill + `read_blob`（P3）
+
+- **现状**：`ClipToolResult` 在写入 memory 前就地截断（`tool_result_chars=6000`），不可逆；
+  服务端联网工具的 `signature`（内含整页正文）也不再逐步剪枝，窗口里最多 10 条带正文。
+- **目标**：超阈值结果落 `var/runs/<run>/blobs/<sha256>.txt`，窗口里只放
+  `head 4096 + 省略标记 + tail 1024 + 指针`，新增 `read_blob` 工具按 id 回读。
+- **关键约束**：替换必须发生在「内容首次进入上下文时」，不能事后回改（否则又是一次前缀破坏）；
+  `read_blob` 必须在会话开始就注册好，中途加工具会毁掉整段缓存。
+- **顺带解决**：signature 外置后，窗口 token 回落，不再依赖"剪枝"这种破坏前缀的手段。
+- **验收**：一次 read 1 MiB 文件后，窗口占用 < 2K token，模型能用 `read_blob` 读回任意区间；
+  工具声明哈希不变（P1 的确定性测试仍绿）。
+
+### [ ] 16. 真实基线：验证 H1–H4
+
+- **要回答的四个问题**（阈值见方案文档第 4 节）：
+  H1 改造前命中率是否 <50% ｜ H2 主因是否是压缩 ｜ H3 改后能否 ≥85% 且成本降 ≥40% ｜ H4 水位 70% 是否撞窗口。
+- **做法**：指向真实 provider 跑同一条 20+ 步任务 → `bash scripts/cache-report.sh` 看曲线。
+  H1 需要**改造前**的对照，得 `git stash` 回到 P1 之前跑一次（或 checkout 旧 tag）。
+- **注意**：fake provider 恒为 0%，只能验流程不能验效果。
+
+### [ ] 17. 子 agent 的 prompt 去掉 workDir
+
+- **现状**：`cmd/harness/dag.go` 的 `childPrompt` 仍 `fmt.Sprintf` 了 `workDir`，
+  没走主 agent 的 `EnvNotice` 机制。
+- **影响**：子 agent 是独立前缀、生命周期短，比主 agent 轻；但跨会话无法复用，
+  且与主 agent 的约定不一致（后人容易照抄错的）。
+- **做法**：`sub.Config` 增 `EnvNotice`，childPrompt 只留身份与任务，cwd 走首条 user 消息。
+- **验收**：DAG 跑通；两次不同 cwd 的子 agent 请求，工具声明 + 身份段前缀字节一致。
 
 ---
 

@@ -166,7 +166,9 @@ session context                ← 会话内缓存
 | --- | --- | --- | --- |
 | 1 | `openai.go` 只解析 `prompt_tokens / completion_tokens / total_tokens`，**没取 `prompt_tokens_details.cached_tokens`** | 命中率完全不可见。等于在瞎改——`docs/token-budget.md` 里 18.7 倍放大只能归因到"历史重发"，无法区分"重发但命中"和"重发且全价" | **P0** |
 | 2 | `memory.Compact()` 用 `rewriter.Replace(ctx, out)` **重写整段历史**：删 head、插 digest、`trimInPlace` 直接改旧 tool 结果内容 | 每次压缩都把压缩点之后的前缀全部作废；`trimInPlace` 改的是**旧消息**，等于永久破坏前缀，之后每轮都要从改动处重算 | **P0** |
-| 3 | `main.go` 里 systemPrompt 拼了 `resolvedWorkDir` + memory 快照，而快照里含 `time.Now().Format("2006-01-02")` 的日期 | 会话内稳定（快照在启动时取一次），但**跨天长跑会话**会因为日期变化在第二天整段失效；cwd 拼进 system prompt 也让不同目录的会话无法共享前缀 | P2 |
+| 3 | `main.go` 里 systemPrompt 拼了 `resolvedWorkDir`（cwd 直接进静态前缀） | cwd 不同 → 前缀从身份句第一行就分叉，跨目录/跨会话永远无法共享缓存；DeepSeek 的「公共前缀检测」也救不回来 | P1（已修） |
+
+> 更正：初版审计写的是「memory 快照含日期」，核查 `facts.go` 的 `Snapshot()` 后确认不成立——它只渲染 subject + body，`updated` 字段没有注入；正文里的时间戳是 `memory_note` 的真实写入时刻，属于内容变更。这一条已撤销。
 
 **已经做对的**：system prompt 作为第一条 system message、后接 append-only 历史（`prepareMessages` 结构本身是对的）；压缩按完整 turn 切、不拆散 assistant(tool_calls)/tool 配对（避免了 400）。
 

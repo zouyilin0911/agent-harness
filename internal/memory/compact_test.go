@@ -83,39 +83,57 @@ func TestCompactNoopBelowTarget(t *testing.T) {
 	}
 }
 
-func TestCompactTrimsTextWhenTooFewMessages(t *testing.T) {
+// 条数不够切窗口时，历史必须「整条移出 + 折进摘要」，而不是就地裁剪。
+// 就地裁剪会让 provider 的前缀缓存永久失效（命中点前移），所以这是硬约束：
+// 压缩后保留下来的消息内容必须与压缩前逐字节一致。
+func TestCompactFoldsInsteadOfMutatingHistory(t *testing.T) {
 	ctx := context.Background()
 	store := NewMemStore()
 	big := strings.Repeat("x", 20000)
-	if err := store.Append(ctx, schema.Message{Role: schema.RoleUser, Content: "read it"}); err != nil {
-		t.Fatalf("append: %v", err)
+	msgs := []schema.Message{
+		{Role: schema.RoleUser, Content: "read it"},
+		{Role: schema.RoleAssistant, Content: "done"},
+		{Role: schema.RoleTool, Content: big},
+		{Role: schema.RoleAssistant, Content: "ok"},
+		{Role: schema.RoleUser, Content: "next"},
 	}
-	if err := store.Append(ctx, schema.Message{Role: schema.RoleAssistant, Content: "done"}); err != nil {
-		t.Fatalf("append: %v", err)
-	}
-	if err := store.Append(ctx, schema.Message{Role: schema.RoleTool, Content: big}); err != nil {
-		t.Fatalf("append: %v", err)
-	}
-	if err := store.Append(ctx, schema.Message{Role: schema.RoleAssistant, Content: "ok"}); err != nil {
-		t.Fatalf("append: %v", err)
-	}
-	if err := store.Append(ctx, schema.Message{Role: schema.RoleUser, Content: "next"}); err != nil {
-		t.Fatalf("append: %v", err)
+	for _, msg := range msgs {
+		if err := store.Append(ctx, msg); err != nil {
+			t.Fatalf("append: %v", err)
+		}
 	}
 
-	stats, err := Compact(ctx, store, CompactPolicy{KeepRecentMessages: 10, ToolResultChars: 500})
+	// KeepRecentMessages 比总条数还多：旧实现会走「就地裁剪」分支。
+	stats, err := Compact(ctx, store, CompactPolicy{KeepRecentMessages: 10})
 	if err != nil {
 		t.Fatalf("Compact: %v", err)
 	}
 	if !stats.Compacted {
-		t.Fatal("expected in-place trimming to happen")
+		t.Fatal("expected compaction to happen")
 	}
-	got, _ := store.Messages(ctx)
-	if len(got[2].Content) >= len(big) {
-		t.Fatalf("tool result was not trimmed: %d bytes", len(got[2].Content))
+
+	got, err := store.Messages(ctx)
+	if err != nil {
+		t.Fatalf("messages: %v", err)
 	}
-	if !strings.Contains(got[2].Content, "clipped") {
-		t.Fatalf("trim marker missing: %q", got[2].Content)
+	if len(got) != 1+minKeepRecent {
+		t.Fatalf("len = %d, want %d: %+v", len(got), 1+minKeepRecent, got)
+	}
+	// 保留的消息内容必须原样：没有被裁掉、没有插进 clipped 标记。
+	if got[1].Content != "ok" || got[2].Content != "next" {
+		t.Fatalf("surviving messages were mutated: %+v", got[1:])
+	}
+	if strings.Contains(got[0].Content, "clipped") {
+		t.Fatalf("digest should not carry a clip marker: %s", got[0].Content)
+	}
+	// 巨大的旧工具结果整条被移出窗口（折进摘要），不是截断后留在原位。
+	for _, msg := range got {
+		if len(msg.Content) >= len(big) {
+			t.Fatalf("oversized tool result still in window: %d bytes", len(msg.Content))
+		}
+	}
+	if stats.TokensAfter >= stats.TokensBefore {
+		t.Fatalf("tokens did not drop: %+v", stats)
 	}
 }
 
