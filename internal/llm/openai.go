@@ -296,7 +296,49 @@ type openAIResponse struct {
 		CompletionTokens int                   `json:"completion_tokens"`
 		TotalTokens      int                   `json:"total_tokens"`
 		ServerToolUse    *schema.ServerToolUse `json:"server_tool_use,omitempty"`
+
+		// OpenAI 把缓存命中数藏在 prompt_tokens_details.cached_tokens 里。
+		PromptTokensDetails *struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details,omitempty"`
+
+		// DeepSeek 在 usage 顶层直接给命中/未命中两个字段，两者之和等于 prompt_tokens。
+		PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens,omitempty"`
+		PromptCacheMissTokens int `json:"prompt_cache_miss_tokens,omitempty"`
+
+		// Anthropic 口径（input_tokens 不含缓存部分），留着兼容不认识的兼容端点。
+		CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+		CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
 	} `json:"usage"`
+}
+
+// cachedTokensFromResponse 把各家字段归一成「命中 token 数」。
+//
+// 优先级按可靠性排：OpenAI 的 details → Anthropic 的 cache_read → DeepSeek 的
+// hit 字段 → 用 prompt - miss 反推。最后统一夹到 [0, prompt]，任何脏数据都不
+// 会让上层算出 >100% 的命中率。
+func cachedTokensFromResponse(u openAIResponse) (cached, written int) {
+	prompt := u.Usage.PromptTokens
+	if u.Usage.PromptTokensDetails != nil {
+		cached = u.Usage.PromptTokensDetails.CachedTokens
+	}
+	if cached == 0 {
+		cached = u.Usage.CacheReadInputTokens
+	}
+	if cached == 0 {
+		cached = u.Usage.PromptCacheHitTokens
+	}
+	if cached == 0 && u.Usage.PromptCacheMissTokens > 0 && prompt > u.Usage.PromptCacheMissTokens {
+		cached = prompt - u.Usage.PromptCacheMissTokens
+	}
+	written = u.Usage.CacheCreationInputTokens
+	if cached > prompt {
+		cached = prompt
+	}
+	if cached < 0 {
+		cached = 0
+	}
+	return cached, written
 }
 
 func parseChatResponse(data []byte) (*Response, error) {
@@ -333,10 +375,13 @@ func parseChatResponse(data []byte) (*Response, error) {
 		})
 	}
 
+	cached, written := cachedTokensFromResponse(payload)
 	usage := schema.Usage{
 		PromptTokens:     payload.Usage.PromptTokens,
 		CompletionTokens: payload.Usage.CompletionTokens,
 		TotalTokens:      payload.Usage.TotalTokens,
+		CachedTokens:     cached,
+		CacheWriteTokens: written,
 		ServerToolUse:    payload.Usage.ServerToolUse,
 	}
 	if usage.TotalTokens == 0 {

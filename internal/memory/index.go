@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -359,14 +360,31 @@ func snippet(body string, tokens []string, max int) string {
 			if start < 0 {
 				start = 0
 			}
-			end := start + max
-			if end > len(text) {
-				end = len(text)
-			}
-			return text[start:end]
+			return cutUTF8(text, start, start+max)
 		}
 	}
-	return text[:max]
+	return cutUTF8(text, 0, max)
+}
+
+// cutUTF8 按字节区间截取，但把边界对齐到 rune 起始位置，
+// 避免中文摘要被切成半个字符（终端显示为 �）。
+func cutUTF8(s string, start, end int) string {
+	if start < 0 {
+		start = 0
+	}
+	if end > len(s) {
+		end = len(s)
+	}
+	if start > end {
+		start = end
+	}
+	for start > 0 && !utf8.RuneStart(s[start]) {
+		start--
+	}
+	for end < len(s) && !utf8.RuneStart(s[end]) {
+		end++
+	}
+	return s[start:end]
 }
 
 func fileSHA256(path string) (string, error) {

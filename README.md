@@ -174,8 +174,11 @@ bye
 `[context 354/120000 tokens (0.3%) | cumulative 480]`——左边是**本次请求**装了多少，
 右边是整轮 run **累计**花掉多少。非交互模式同样会在总结里打印 `context: ...`。
 
-终端输出默认按 TTY 着色（工具调用青 / LLM 蓝 / 错误红 / 思考灰 / 次要信息暗），
-`NO_COLOR` 或 `-color=never` 可关闭；着色只作用于终端，`app.log` 与 `calls.jsonl` 永远是纯文本。
+终端输出默认着色（工具调用青 / LLM 蓝 / 错误整行红 / 警告整行黄 / 调试灰 / 次要信息暗）。
+自动判定顺序：真实 TTY → 开；`wsl.exe`、Git Bash、IDE 终端把输出包成管道时，用 `TERM` 兜底；
+`NO_COLOR` / `FORCE_COLOR=1` / `-color=always|never` 可显式覆盖。启动时会打一行
+`terminal: enabled=true stdout_tty=... TERM=...`，排查"为什么没颜色"先看它。
+着色只作用于 stderr/stdout，`app.log` 与 `calls.jsonl` 永远是纯文本。
 
 > 上下文满了会自动压缩：单次请求估算达到 `compact_at_tokens`（默认 40K）就丢弃最老的一段历史、
 > 换成一条摘要，详见 [docs/token-budget.md](docs/token-budget.md)。

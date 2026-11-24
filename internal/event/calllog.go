@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -27,15 +28,18 @@ type CallLogSink struct {
 
 // callLogRecord 是调用日志的一行。
 type callLogRecord struct {
-	Time            time.Time       `json:"time"`
-	RunID           string          `json:"run_id"`
-	AgentID         string          `json:"agent_id"`
-	Kind            string          `json:"kind"`
-	Step            int             `json:"step,omitempty"`
-	Model           string          `json:"model,omitempty"`
-	Messages        int             `json:"messages,omitempty"`
-	EstimatedTokens int             `json:"estimated_tokens,omitempty"`
-	Usage           *schema.Usage   `json:"usage,omitempty"`
+	Time            time.Time     `json:"time"`
+	RunID           string        `json:"run_id"`
+	AgentID         string        `json:"agent_id"`
+	Kind            string        `json:"kind"`
+	Step            int           `json:"step,omitempty"`
+	Model           string        `json:"model,omitempty"`
+	Messages        int           `json:"messages,omitempty"`
+	EstimatedTokens int           `json:"estimated_tokens,omitempty"`
+	Usage           *schema.Usage `json:"usage,omitempty"`
+	// CacheHitPercent 是从 Usage 派生的单步命中率，单独摊出来是为了能直接
+	// `grep cache_hit_percent` 看曲线，不必再对着 usage 算一遍。
+	CacheHitPercent float64         `json:"cache_hit_percent,omitempty"`
 	Tool            string          `json:"tool,omitempty"`
 	IsError         bool            `json:"is_error,omitempty"`
 	Clipped         bool            `json:"clipped,omitempty"`
@@ -112,6 +116,9 @@ func (s *CallLogSink) Emit(ev schema.Event) error {
 		Dropped:         data.Dropped,
 		TokensBefore:    data.TokensBefore,
 		TokensAfter:     data.TokensAfter,
+	}
+	if data.Usage != nil && data.Usage.CachedTokens > 0 {
+		record.CacheHitPercent = math.Round(data.Usage.CacheHitRate()*1000) / 10
 	}
 	if ev.Kind == schema.KindToolResult {
 		record.OutputBytes = len(data.Content)

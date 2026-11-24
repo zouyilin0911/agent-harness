@@ -10,7 +10,9 @@ import (
 // 文件 writer 不经过它，所以 app.log 永远是干净的纯文本。
 //
 // zlog 行形如：
-//   2026/11/23 22:18:13.722081 logx.go:207: run_id=x [Info] message
+//
+//	2026/11/23 22:18:13.722081 logx.go:207: run_id=x [Info] message
+//
 // 标记 [Info]/[Warn]/[Error]/[Debug] 出现在正文前的任意位置。
 type ColorWriter struct {
 	mu     sync.Mutex
@@ -49,16 +51,21 @@ func colorizeLines(s string) string {
 }
 
 func colorizeLine(line string) string {
-	// 只给标记本身着色，保持时间戳/字段前缀原样可读。
+	if strings.TrimSpace(line) == "" {
+		return line
+	}
+	// 级别决定整行的醒目程度：Error/Warn/Debug 整行染色，Info 只把前缀压暗、
+	// 标记上蓝，正文保持默认——既有一眼可辨的层次，又不会让大量 Info 刷屏刺眼。
 	switch {
 	case strings.Contains(line, "[Error]"):
-		return strings.Replace(line, "[Error]", paint("[Error]", escRed+escBold), 1) + escReset
+		return escRed + line + escReset
 	case strings.Contains(line, "[Warn]"):
-		return strings.Replace(line, "[Warn]", paint("[Warn]", escYellow+escBold), 1) + escReset
+		return escYellow + line + escReset
 	case strings.Contains(line, "[Debug]"):
-		return strings.Replace(line, "[Debug]", paint("[Debug]", escGray), 1) + escReset
+		return escGray + line + escReset
 	case strings.Contains(line, "[Info]"):
-		return strings.Replace(line, "[Info]", paint("[Info]", escBlue), 1) + escReset
+		i := strings.Index(line, "[Info]")
+		return escDim + line[:i] + escReset + escBlue + escBold + "[Info]" + escReset + line[i+len("[Info]"):]
 	}
 	return line
 }

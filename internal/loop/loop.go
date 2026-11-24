@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -93,6 +94,17 @@ func (r *Result) ContextPercent() float64 {
 		return 0
 	}
 	return float64(r.ContextTokens) / float64(r.ContextLimit) * 100
+}
+
+// minPromptForCacheWarn 是「提示缓存没命中」的门槛。
+//
+// 取 1024 是因为 OpenAI 与 Anthropic 的最小可缓存长度都在 1024~2048 之间，
+// DeepSeek 是 64 token 起；低于这个量的请求本来就进不了缓存，报警只会变噪音。
+const minPromptForCacheWarn = 1024
+
+// percent 把 [0,1] 的比率转成保留一位小数的百分数，便于直接写进日志与事件。
+func percent(rate float64) float64 {
+	return math.Round(rate*1000) / 10
 }
 
 // Engine 执行单个任务。
@@ -208,10 +220,13 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 
 	// 无论正常结束、超预算还是出错，都打印一行当前上下文使用量。
 	// 注意 ContextTokens 是最后一次请求的上下文估算，不是累计 Usage.TotalTokens。
+	// cache_hit 这一项是「省了多少钱」的唯一直接指标：它是累计命中 token 占累计
+	// 输入 token 的比例，掉下来往往意味着前缀被改坏了（压缩、换模型、换工具集）。
 	result.ContextLimit = e.contextLimit
 	defer func() {
-		logx.Infof(logCtx, "context used: %d/%d tokens (%.1f%%) (cumulative %d)",
-			result.ContextTokens, result.ContextLimit, result.ContextPercent(), result.Usage.TotalTokens)
+		logx.Infof(logCtx, "context used: %d/%d tokens (%.1f%%) (cumulative %d, cache_hit %d/%d = %.1f%%)",
+			result.ContextTokens, result.ContextLimit, result.ContextPercent(), result.Usage.TotalTokens,
+			result.Usage.CachedTokens, result.Usage.PromptTokens, result.Usage.CacheHitRate()*100)
 	}()
 
 	e.emit(schema.KindRunStarted, map[string]any{
@@ -232,6 +247,7 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 
 	lastKey := ""
 	repeats := 0
+	cacheMissWarned := false
 
 	for step := 1; step <= e.maxSteps; step++ {
 		result.Steps = step
@@ -292,7 +308,21 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			"content_len":       len(resp.Message.Content),
 			"server_tool_calls": len(resp.Message.ServerToolCalls) > 0,
 			"cumulative_tokens": result.Usage.TotalTokens,
+
+			// 缓存观测：单步命中率 + 累计命中率。单步值用于定位「哪一步断了」，
+			// 累计值用于判断整轮会话的真实成本。
+			"cached_tokens":            resp.Usage.CachedTokens,
+			"cache_hit_percent":        percent(resp.Usage.CacheHitRate()),
+			"cumulative_cache_percent": percent(result.Usage.CacheHitRate()),
 		})
+		if resp.Usage.PromptTokens > 0 && resp.Usage.CachedTokens == 0 && !cacheMissWarned &&
+			result.Usage.PromptTokens >= minPromptForCacheWarn {
+			// 只在「已经跨过缓存门槛、却一次都没命中」时提示一次；第一次请求必然
+			// miss，provider 不支持缓存时每步重复提示也没意义，所以只吵一次。
+			cacheMissWarned = true
+			logx.Warnf(e.logCtxOrBackground(), "cache miss: step=%d prompt=%d tokens, no cached tokens reported (prefix may be unstable, or provider/model has no prompt caching)",
+				step, resp.Usage.PromptTokens)
+		}
 
 		assistant := resp.Message
 		assistant.Role = schema.RoleAssistant

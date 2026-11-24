@@ -64,18 +64,30 @@ func (s ServerToolUse) Count() int {
 }
 
 // Usage 是 token 用量。
+//
+// 缓存字段采用 OpenAI / DeepSeek 的语义：PromptTokens 是**输入总量**，其中
+// CachedTokens 部分走缓存价（DeepSeek 约 1/10、OpenAI 约 1/2），其余按全价。
+// 归一化是为了让上层只认一套口径——各家原始字段名不同：
+//
+//	OpenAI   usage.prompt_tokens_details.cached_tokens
+//	DeepSeek usage.prompt_cache_hit_tokens（miss 字段用于交叉校验）
+//	Anthropic cache_read_input_tokens / cache_creation_input_tokens（暂无适配）
 type Usage struct {
 	PromptTokens     int            `json:"prompt_tokens"`
 	CompletionTokens int            `json:"completion_tokens"`
 	TotalTokens      int            `json:"total_tokens"`
+	CachedTokens     int            `json:"cached_tokens,omitempty"`
+	CacheWriteTokens int            `json:"cache_write_tokens,omitempty"`
 	ServerToolUse    *ServerToolUse `json:"server_tool_use,omitempty"`
 }
 
-// Add 累加用量。
+// Add 累加用量。缓存字段跟着累加，这样累计命中率才可算。
 func (u *Usage) Add(other Usage) {
 	u.PromptTokens += other.PromptTokens
 	u.CompletionTokens += other.CompletionTokens
 	u.TotalTokens += other.TotalTokens
+	u.CachedTokens += other.CachedTokens
+	u.CacheWriteTokens += other.CacheWriteTokens
 	if other.ServerToolUse != nil {
 		if u.ServerToolUse == nil {
 			u.ServerToolUse = &ServerToolUse{}
@@ -84,6 +96,29 @@ func (u *Usage) Add(other Usage) {
 		u.ServerToolUse.ToolFetch += other.ServerToolUse.ToolFetch
 		u.ServerToolUse.ToolImageSearch += other.ServerToolUse.ToolImageSearch
 	}
+}
+
+// CacheHitRate 返回输入 token 的缓存命中率，取值 [0,1]。
+//
+// 分母是 PromptTokens（输入总量）而不是「命中+未命中」，避免 provider 少报
+// 一个字段时算出 >1 的荒谬值；命中数超过输入量时按 1 截断。
+// 没有任何输入 token 时返回 0——这时候谈命中率没有意义。
+func (u Usage) CacheHitRate() float64 {
+	if u.PromptTokens <= 0 || u.CachedTokens <= 0 {
+		return 0
+	}
+	if u.CachedTokens >= u.PromptTokens {
+		return 1
+	}
+	return float64(u.CachedTokens) / float64(u.PromptTokens)
+}
+
+// UncachedPromptTokens 返回按全价计费的输入 token 数。
+func (u Usage) UncachedPromptTokens() int {
+	if u.CachedTokens >= u.PromptTokens {
+		return 0
+	}
+	return u.PromptTokens - u.CachedTokens
 }
 
 // ToolSpec 是暴露给 LLM 的工具声明。

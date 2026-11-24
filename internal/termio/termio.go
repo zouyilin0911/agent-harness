@@ -7,6 +7,7 @@
 package termio
 
 import (
+	"fmt"
 	"os"
 	"strings"
 )
@@ -33,24 +34,54 @@ func detectTerminal() bool {
 	if os.Getenv("NO_COLOR") != "" {
 		return false
 	}
-	for _, f := range []*os.File{os.Stdout, os.Stderr} {
-		if f == nil {
-			continue
-		}
-		info, err := f.Stat()
-		if err != nil {
-			continue
-		}
-		if info.Mode()&os.ModeCharDevice != 0 {
+	if forceColorEnv() {
+		enableVT(os.Stdout)
+		enableVT(os.Stderr)
+		return true
+	}
+	if isTerminalFile(os.Stdout) || isTerminalFile(os.Stderr) {
+		enableVT(os.Stdout)
+		enableVT(os.Stderr)
+		return true
+	}
+	// 不是真实 TTY：wsl.exe、Git Bash 的 mintty、IDE 终端都可能把输出包成管道。
+	// 此时 TERM 仍能说明调用方在终端里，按终端处理；确实要写文件时用 -color=never。
+	term := strings.ToLower(strings.TrimSpace(os.Getenv("TERM")))
+	return term != "" && term != "dumb"
+}
+
+func forceColorEnv() bool {
+	for _, key := range []string{"FORCE_COLOR", "CLICOLOR_FORCE"} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" && v != "0" {
 			return true
 		}
 	}
 	return false
 }
 
+func msysTerminal() bool {
+	if os.Getenv("MSYSTEM") == "" {
+		return false
+	}
+	term := os.Getenv("TERM")
+	return term != "" && term != "dumb"
+}
+
 // SetEnabled 覆盖自动检测结果，用于 -color=always / -color=never。
 func SetEnabled(v bool) {
 	forced = &v
+	if v {
+		enableVT(os.Stdout)
+		enableVT(os.Stderr)
+	}
+}
+
+// DebugInfo 返回颜色检测的现场信息，启动时写一行日志，便于排查"为什么没颜色"。
+func DebugInfo() string {
+	return fmt.Sprintf("enabled=%t stdout_tty=%t stderr_tty=%t TERM=%q MSYSTEM=%q NO_COLOR=%t FORCE_COLOR=%q",
+		ColorEnabled(), isTerminalFile(os.Stdout), isTerminalFile(os.Stderr),
+		os.Getenv("TERM"), os.Getenv("MSYSTEM"), os.Getenv("NO_COLOR") != "",
+		os.Getenv("FORCE_COLOR"))
 }
 
 // ColorEnabled 返回当前是否应输出颜色。

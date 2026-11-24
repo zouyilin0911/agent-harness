@@ -52,7 +52,7 @@ func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		fmt.Fprint(stdout, "> ")
+		fmt.Fprint(stdout, termio.Success("> "))
 		if !scanner.Scan() {
 			if err := scanner.Err(); err != nil {
 				return fmt.Errorf("read stdin: %w", err)

@@ -117,3 +117,69 @@ func TestOpenAIRetriesOn429(t *testing.T) {
 		t.Fatalf("calls = %d, want 2", got)
 	}
 }
+
+// 三家 provider 报缓存用的字段名各不相同，这里锁死三条解析路径：
+// OpenAI 的 prompt_tokens_details、DeepSeek 的 prompt_cache_hit_tokens、
+// 以及只有 miss 字段时反推 hit。
+func TestOpenAIParsesCachedTokens(t *testing.T) {
+	cases := []struct {
+		name       string
+		usage      string
+		wantCached int
+		wantRate   float64
+	}{
+		{
+			name:       "openai prompt_tokens_details",
+			usage:      `{"prompt_tokens":2000,"completion_tokens":50,"total_tokens":2050,"prompt_tokens_details":{"cached_tokens":1536}}`,
+			wantCached: 1536,
+			wantRate:   0.768,
+		},
+		{
+			name:       "deepseek prompt_cache_hit_tokens",
+			usage:      `{"prompt_tokens":4000,"completion_tokens":80,"total_tokens":4080,"prompt_cache_hit_tokens":3900,"prompt_cache_miss_tokens":100}`,
+			wantCached: 3900,
+			wantRate:   0.975,
+		},
+		{
+			name:       "only miss reported",
+			usage:      `{"prompt_tokens":1000,"completion_tokens":20,"total_tokens":1020,"prompt_cache_miss_tokens":250}`,
+			wantCached: 750,
+			wantRate:   0.75,
+		},
+		{
+			name:       "no cache fields at all",
+			usage:      `{"prompt_tokens":300,"completion_tokens":10,"total_tokens":310}`,
+			wantCached: 0,
+			wantRate:   0,
+		},
+		{
+			name:       "cached exceeds prompt is clamped",
+			usage:      `{"prompt_tokens":100,"completion_tokens":10,"total_tokens":110,"prompt_cache_hit_tokens":180}`,
+			wantCached: 100,
+			wantRate:   1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":` + tc.usage + `}`))
+			}))
+			defer server.Close()
+
+			resp, err := NewOpenAI(server.URL, "", "test-model").Chat(context.Background(), Request{
+				Messages: []schema.Message{{Role: schema.RoleUser, Content: "hi"}},
+			})
+			if err != nil {
+				t.Fatalf("Chat: %v", err)
+			}
+			if got := resp.Usage.CachedTokens; got != tc.wantCached {
+				t.Fatalf("CachedTokens = %d, want %d", got, tc.wantCached)
+			}
+			if got := resp.Usage.CacheHitRate(); got != tc.wantRate {
+				t.Fatalf("CacheHitRate() = %v, want %v", got, tc.wantRate)
+			}
+		})
+	}
+}

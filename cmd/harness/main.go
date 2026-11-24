@@ -765,6 +765,9 @@ func printSummary(runID, model, dataDir, eventsPath, messagesPath string, result
 		fmt.Printf("steps: %d\n", result.Steps)
 		fmt.Printf("tool calls: %s\n", strings.Join(result.ToolCalls, ", "))
 		fmt.Printf("tokens: prompt=%d completion=%d total=%d\n", result.Usage.PromptTokens, result.Usage.CompletionTokens, result.Usage.TotalTokens)
+		// 命中率是唯一能直接反映"省了多少输入成本"的指标，放在汇总里一眼能看到。
+		fmt.Printf("cache: hit=%d miss=%d rate=%.1f%%\n",
+			result.Usage.CachedTokens, result.Usage.UncachedPromptTokens(), result.Usage.CacheHitRate()*100)
 		fmt.Printf("context: %d/%d tokens (%.1f%%)\n", result.ContextTokens, result.ContextLimit, result.ContextPercent())
 		if result.Output != "" {
 			fmt.Printf("summary: %s\n", result.Output)
