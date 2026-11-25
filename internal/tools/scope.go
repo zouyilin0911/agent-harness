@@ -234,7 +234,7 @@ func withinRoot(rootReal, path string) bool {
 }
 
 // evalExistingAncestor 从目标的父目录开始向上找最近存在的目录，并返回其真实路径。
-// write_file 的目标可能包含尚未创建的目录，直接用 EvalSymlinks(dir) 会报不存在。
+// write 的目标可能包含尚未创建的目录，直接用 EvalSymlinks(dir) 会报不存在。
 func evalExistingAncestor(target string) (string, error) {
 	dir := filepath.Dir(target)
 	for {

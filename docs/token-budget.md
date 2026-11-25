@@ -50,7 +50,7 @@ step  prompt
 
 ### 3. 工具结果原样进 memory
 
-`read_file` 上限 1 MiB，`exec` 8 KB，这些内容原样写成 role=tool 消息，
+`read` 上限 1 MiB，`exec` 8 KB，这些内容原样写成 role=tool 消息，
 之后**每一步**都要为它再付一次 token。样本里单条最大 13.5 KB。
 
 ### 4. 交互会话跨轮不整理

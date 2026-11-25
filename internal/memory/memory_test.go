@@ -18,9 +18,9 @@ func TestJSONLStoreRoundTrip(t *testing.T) {
 	messages := []schema.Message{
 		{Role: schema.RoleUser, Content: "hello harness"},
 		{Role: schema.RoleAssistant, ToolCalls: []schema.ToolCall{
-			{ID: "call-1", Name: "list_dir", Arguments: map[string]any{"path": "."}},
+			{ID: "call-1", Name: "list", Arguments: map[string]any{"path": "."}},
 		}},
-		{Role: schema.RoleTool, ToolCallID: "call-1", Name: "list_dir", Content: "hello.txt"},
+		{Role: schema.RoleTool, ToolCallID: "call-1", Name: "list", Content: "hello.txt"},
 	}
 	ctx := context.Background()
 	for _, msg := range messages {

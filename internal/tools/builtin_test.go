@@ -32,7 +32,7 @@ func TestExecSelfWrittenProgramRequiresConfirmation(t *testing.T) {
 	var writeTool, execTool Tool
 	for _, tool := range set {
 		switch tool.Name() {
-		case "write_file":
+		case "write":
 			writeTool = tool
 		case "exec":
 			execTool = tool
@@ -44,7 +44,7 @@ func TestExecSelfWrittenProgramRequiresConfirmation(t *testing.T) {
 		"path": "wxcheck/main.go", "content": "package main",
 	})
 	if res.IsError {
-		t.Fatalf("write_file failed: %s", res.Content)
+		t.Fatalf("write failed: %s", res.Content)
 	}
 
 	args := map[string]any{"command": "go run wxcheck/main.go"}
@@ -126,7 +126,7 @@ func TestExecSelfWrittenProgramDirFormAlsoNeedsConfirmation(t *testing.T) {
 	var writeTool, execTool Tool
 	for _, tool := range set {
 		switch tool.Name() {
-		case "write_file":
+		case "write":
 			writeTool = tool
 		case "exec":
 			execTool = tool
@@ -155,10 +155,10 @@ func TestPathEscapeRejected(t *testing.T) {
 		name string
 		args map[string]any
 	}{
-		{"read_file", map[string]any{"path": "../../etc/passwd"}},
-		{"write_file", map[string]any{"path": "../../tmp/escape.txt", "content": "x"}},
-		{"list_dir", map[string]any{"path": "../.."}},
-		{"rename_file", map[string]any{"from": "../../etc/passwd", "to": "x"}},
+		{"read", map[string]any{"path": "../../etc/passwd"}},
+		{"write", map[string]any{"path": "../../tmp/escape.txt", "content": "x"}},
+		{"list", map[string]any{"path": "../.."}},
+		{"move", map[string]any{"from": "../../etc/passwd", "to": "x"}},
 	}
 	for _, tc := range cases {
 		tool, ok := reg.Get(tc.name)
@@ -180,7 +180,7 @@ func TestRenameFile(t *testing.T) {
 	root := t.TempDir()
 	reg := NewRegistry()
 	reg.MustRegister(NewBuiltinSet(root, nil)...)
-	renameTool, _ := reg.Get("rename_file")
+	renameTool, _ := reg.Get("move")
 
 	write := func(name, content string) {
 		t.Helper()
@@ -242,21 +242,21 @@ func TestSymlinkEscapeAndWriteProtection(t *testing.T) {
 	if err := os.Symlink("/etc/passwd", outsideLink); err != nil {
 		t.Skipf("symlink unsupported: %v", err)
 	}
-	readTool, _ := reg.Get("read_file")
-	writeTool, _ := reg.Get("write_file")
-	renameTool, _ := reg.Get("rename_file")
+	readTool, _ := reg.Get("read")
+	writeTool, _ := reg.Get("write")
+	renameTool, _ := reg.Get("move")
 
 	res := readTool.Execute(context.Background(), map[string]any{"path": "passwd-link"})
 	if !res.IsError || !strings.Contains(res.Content, "escapes working directory") {
 		t.Fatalf("read symlink escape = IsError:%v content:%q", res.IsError, res.Content)
 	}
 	if strings.Contains(res.Content, "root:") {
-		t.Fatal("read_file leaked /etc/passwd through symlink")
+		t.Fatal("read leaked /etc/passwd through symlink")
 	}
 
 	res = writeTool.Execute(context.Background(), map[string]any{"path": "passwd-link", "content": "x"})
 	if !res.IsError {
-		t.Fatal("write_file through symlink should be rejected")
+		t.Fatal("write through symlink should be rejected")
 	}
 
 	if err := os.WriteFile(filepath.Join(root, "inside.txt"), []byte("inside"), 0o644); err != nil {
@@ -291,13 +291,13 @@ func TestReadWriteWithinRoot(t *testing.T) {
 	reg := NewRegistry()
 	reg.MustRegister(NewBuiltinSet(root, nil)...)
 
-	writeTool, _ := reg.Get("write_file")
+	writeTool, _ := reg.Get("write")
 	res := writeTool.Execute(context.Background(), map[string]any{
 		"path":    "sub/hello.txt",
 		"content": "你好 harness",
 	})
 	if res.IsError {
-		t.Fatalf("write_file 失败: %s", res.Content)
+		t.Fatalf("write 失败: %s", res.Content)
 	}
 	data, err := os.ReadFile(filepath.Join(root, "sub", "hello.txt"))
 	if err != nil {
@@ -307,10 +307,10 @@ func TestReadWriteWithinRoot(t *testing.T) {
 		t.Fatalf("文件内容 = %q", string(data))
 	}
 
-	readTool, _ := reg.Get("read_file")
+	readTool, _ := reg.Get("read")
 	res = readTool.Execute(context.Background(), map[string]any{"path": "sub/hello.txt"})
 	if res.IsError || res.Content != "你好 harness" {
-		t.Fatalf("read_file 结果: IsError=%v Content=%q", res.IsError, res.Content)
+		t.Fatalf("read 结果: IsError=%v Content=%q", res.IsError, res.Content)
 	}
 }
 
@@ -324,11 +324,11 @@ func TestListDirIncludesMetadata(t *testing.T) {
 	}
 	reg := NewRegistry()
 	reg.MustRegister(NewBuiltinSet(root, nil)...)
-	listTool, _ := reg.Get("list_dir")
+	listTool, _ := reg.Get("list")
 
 	res := listTool.Execute(context.Background(), map[string]any{"path": "."})
 	if res.IsError {
-		t.Fatalf("list_dir: %s", res.Content)
+		t.Fatalf("list: %s", res.Content)
 	}
 	// 每条形如 "name\tsize\tmode"，目录以 / 结尾、size 为 -。
 	if !strings.Contains(res.Content, "hello.txt\t5\t") {

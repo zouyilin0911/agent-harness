@@ -1,6 +1,6 @@
 package tools
 
-// 写入类内置工具：write_file / rename_file / delete_file。
+// 写入类内置工具：write / move / delete。
 // 有副作用的动作先经 policy.AssessFile 判三态，再交由 authorize 决策。
 import (
 	"context"
@@ -14,33 +14,33 @@ import (
 	"github.com/zouyilin0911/ai_agent/internal/policy"
 )
 
-type writeFileTool struct {
+type writeTool struct {
 	scopes *Scopes
 	state  *turnState
 }
 
-func newWriteFileTool(root string, state *turnState) Tool {
-	return &writeFileTool{scopes: mustScopes(root), state: state}
+func newWriteTool(root string, state *turnState) Tool {
+	return &writeTool{scopes: mustScopes(root), state: state}
 }
 
 func newWriteFileToolWithScopes(scopes *Scopes, state *turnState) Tool {
-	return &writeFileTool{scopes: scopes, state: state}
+	return &writeTool{scopes: scopes, state: state}
 }
 
-func (t *writeFileTool) Reset() {
+func (t *writeTool) Reset() {
 	if t.state != nil {
 		t.state.Reset()
 	}
 }
 
-func (*writeFileTool) Name() string { return "write_file" }
-func (*writeFileTool) Description() string {
+func (*writeTool) Name() string { return "write" }
+func (*writeTool) Description() string {
 	return "create or overwrite a text file inside the working directory (or an accessible software directory), creating parent directories as needed. writing into a software directory may require human confirmation."
 }
-func (*writeFileTool) Parameters() json.RawMessage {
+func (*writeTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}`)
 }
-func (t *writeFileTool) Execute(ctx context.Context, args map[string]any) Result {
+func (t *writeTool) Execute(ctx context.Context, args map[string]any) Result {
 	path, err := stringArg(args, "path")
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
@@ -63,7 +63,7 @@ func (t *writeFileTool) Execute(ctx context.Context, args map[string]any) Result
 	if scope.Sensitive {
 		if _, statErr := os.Lstat(full); statErr == nil {
 			// 覆盖软件目录里的既有文件算敏感操作：新增文件放行，改已有的要点头。
-			assessment := policy.AssessFile("write_file", scope.Target(), policy.CategoryOverwrite,
+			assessment := policy.AssessFile("write", scope.Target(), policy.CategoryOverwrite,
 				[]string{full}, true, fmt.Sprintf("overwrite existing file %s in %s?", path, scope.Label))
 			decision := Authorize(ctx, policy.NewRequest(assessment, assessment.Risk.Summary,
 				"scope: "+scope.Dir, "reversible: yes (overwrite)"))
@@ -102,20 +102,20 @@ func (t *writeFileTool) Execute(ctx context.Context, args map[string]any) Result
 	}
 }
 
-type renameFileTool struct{ scopes *Scopes }
+type moveTool struct{ scopes *Scopes }
 
-func newRenameFileTool(root string) Tool { return &renameFileTool{scopes: mustScopes(root)} }
+func newMoveTool(root string) Tool { return &moveTool{scopes: mustScopes(root)} }
 
-func newRenameFileToolWithScopes(scopes *Scopes) Tool { return &renameFileTool{scopes: scopes} }
+func newRenameFileToolWithScopes(scopes *Scopes) Tool { return &moveTool{scopes: scopes} }
 
-func (*renameFileTool) Name() string { return "rename_file" }
-func (*renameFileTool) Description() string {
+func (*moveTool) Name() string { return "move" }
+func (*moveTool) Description() string {
 	return "rename or move a file inside the workspace or an accessible software directory; moving files in a software directory requires human confirmation"
 }
-func (*renameFileTool) Parameters() json.RawMessage {
+func (*moveTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"from":{"type":"string","description":"source path relative to the working directory"},"to":{"type":"string","description":"destination path relative to the working directory"},"overwrite":{"type":"boolean","description":"overwrite the destination if it already exists, defaults to false"}},"required":["from","to"]}`)
 }
-func (t *renameFileTool) Execute(ctx context.Context, args map[string]any) Result {
+func (t *moveTool) Execute(ctx context.Context, args map[string]any) Result {
 	from, err := stringArg(args, "from")
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
@@ -147,8 +147,8 @@ func (t *renameFileTool) Execute(ctx context.Context, args map[string]any) Resul
 	}
 	// 移动涉及两端：取更严的那个 scope 的判定。
 	assessment := policy.Combine(
-		policy.AssessFile("rename_file", fromScope.Target(), policy.CategoryMove, []string{fromPath}, true, ""),
-		policy.AssessFile("rename_file", toScope.Target(), policy.CategoryMove, []string{toPath}, true, ""),
+		policy.AssessFile("move", fromScope.Target(), policy.CategoryMove, []string{fromPath}, true, ""),
+		policy.AssessFile("move", toScope.Target(), policy.CategoryMove, []string{toPath}, true, ""),
 	)
 	if assessment.NeedsApproval() {
 		summary := fmt.Sprintf("move %s -> %s in %s?", from, to, toScope.Label)
@@ -187,7 +187,7 @@ func (t *renameFileTool) Execute(ctx context.Context, args map[string]any) Resul
 	}
 }
 
-// deleteFileTool 删除允许目录内的文件（或空目录）。
+// deleteTool 删除允许目录内的文件（或空目录）。
 //
 // 三道闸：
 //  1. Scopes.Resolve 把路径锁在允许范围内，并拒绝 symlink——不能借删除逃逸；
@@ -196,32 +196,32 @@ func (t *renameFileTool) Execute(ctx context.Context, args map[string]any) Resul
 //     避免每轮都拿同一个文件来烦用户。只有用户自己明确再次提到该路径才解除。
 //
 // 故意不做递归删除：rm -rf 的语义不该由一个内置工具悄悄提供。
-type deleteFileTool struct {
+type deleteTool struct {
 	scopes   *Scopes
 	mu       sync.Mutex
 	declined map[string]struct{} // 会话级拒绝名单（规范化绝对路径）
 }
 
-// Resettable 由每轮开始时重置"本轮状态"的工具实现（如 write_file/exec 的关联状态）。
+// Resettable 由每轮开始时重置"本轮状态"的工具实现（如 write/exec 的关联状态）。
 // 删除拒绝名单刻意不实现它——拒绝是会话级的，不随聊天轮次重置。
 type Resettable interface{ Reset() }
 
-func newDeleteFileTool(root string) Tool {
-	return &deleteFileTool{scopes: mustScopes(root), declined: make(map[string]struct{})}
+func newDeleteTool(root string) Tool {
+	return &deleteTool{scopes: mustScopes(root), declined: make(map[string]struct{})}
 }
 
 func newDeleteFileToolWithScopes(scopes *Scopes) Tool {
-	return &deleteFileTool{scopes: scopes, declined: make(map[string]struct{})}
+	return &deleteTool{scopes: scopes, declined: make(map[string]struct{})}
 }
 
-func (*deleteFileTool) Name() string { return "delete_file" }
-func (*deleteFileTool) Description() string {
+func (*deleteTool) Name() string { return "delete" }
+func (*deleteTool) Description() string {
 	return "delete one or more files (or empty directories) inside the workspace or an accessible software directory. Requires human confirmation; paths outside the allowed directories and symlinks are rejected. Does not support recursive deletion. If the user declines a path, do not ask again this session unless the user explicitly asks for that path."
 }
 
 // GrantDeletions 根据用户本轮输入解除拒绝：只有当输入里明确出现某个被拒路径
 // （完整相对路径或文件名）时才视为重新授权，普通闲聊不会把拒绝名单清掉。
-func (t *deleteFileTool) GrantDeletions(input string) {
+func (t *deleteTool) GrantDeletions(input string) {
 	if strings.TrimSpace(input) == "" {
 		return
 	}
@@ -238,7 +238,7 @@ func (t *deleteFileTool) GrantDeletions(input string) {
 	}
 }
 
-func (t *deleteFileTool) declinedBy(resolved []string) []string {
+func (t *deleteTool) declinedBy(resolved []string) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var out []string
@@ -250,18 +250,18 @@ func (t *deleteFileTool) declinedBy(resolved []string) []string {
 	return out
 }
 
-func (t *deleteFileTool) markDeclined(resolved []string) {
+func (t *deleteTool) markDeclined(resolved []string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, full := range resolved {
 		t.declined[filepath.Clean(full)] = struct{}{}
 	}
 }
-func (*deleteFileTool) Parameters() json.RawMessage {
+func (*deleteTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"},"description":"file paths relative to the working directory"},"path":{"type":"string","description":"single file path relative to the working directory (alternative to paths)"}},"anyOf":[{"required":["paths"]},{"required":["path"]}]}`)
 }
 
-func (t *deleteFileTool) Execute(ctx context.Context, args map[string]any) Result {
+func (t *deleteTool) Execute(ctx context.Context, args map[string]any) Result {
 	var rawPaths []string
 	if v, ok := args["paths"]; ok {
 		items, ok := v.([]any)
@@ -308,7 +308,7 @@ func (t *deleteFileTool) Execute(ctx context.Context, args map[string]any) Resul
 			return Result{Content: fmt.Sprintf("refusing to delete symlink %q", p), IsError: true}
 		}
 		resolved = append(resolved, full)
-		current := policy.AssessFile("delete_file", scope.Target(), policy.CategoryDelete, []string{full}, false, "")
+		current := policy.AssessFile("delete", scope.Target(), policy.CategoryDelete, []string{full}, false, "")
 		if i == 0 {
 			assessment = current
 		} else {

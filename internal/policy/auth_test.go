@@ -52,8 +52,8 @@ func TestCombineTakesStricter(t *testing.T) {
 	workspace := Target{Dir: "/w", Label: ScopeWorkspace, Writable: true}
 	skills := Target{Dir: "/s", Label: "skills", Writable: true, Sensitive: true}
 
-	safe := AssessFile("rename_file", workspace, CategoryMove, []string{"/w/a"}, true, "")
-	high := AssessFile("rename_file", skills, CategoryMove, []string{"/s/a"}, true, "")
+	safe := AssessFile("move", workspace, CategoryMove, []string{"/w/a"}, true, "")
+	high := AssessFile("move", skills, CategoryMove, []string{"/s/a"}, true, "")
 	combined := Combine(safe, high)
 	if combined.Verdict != VerdictNeedsApproval || combined.Risk.Level != RiskHigh {
 		t.Fatalf("combined = %+v, want needs-approval/high", combined)
@@ -64,9 +64,9 @@ func TestCombineTakesStricter(t *testing.T) {
 }
 
 func TestEnginePolicy(t *testing.T) {
-	req := Request{Tool: "delete_file", Category: CategoryDelete, Level: RiskMedium, Scope: ScopeWorkspace, Targets: []string{"/w/a"}}
+	req := Request{Tool: "delete", Category: CategoryDelete, Level: RiskMedium, Scope: ScopeWorkspace, Targets: []string{"/w/a"}}
 
-	denyEngine := &Engine{Rules: []Rule{{Tool: "delete_file", Effect: EffectDeny}}}
+	denyEngine := &Engine{Rules: []Rule{{Tool: "delete", Effect: EffectDeny}}}
 	decision, _ := denyEngine.Authorize(context.Background(), req)
 	if decision.Allow || decision.DecidedBy != "policy" {
 		t.Fatalf("policy deny = %+v", decision)
@@ -92,7 +92,7 @@ func TestEngineUsesExistingGrant(t *testing.T) {
 			return Decision{Allow: true, Grant: GrantSession, DecidedBy: "human"}
 		},
 	}
-	req := Request{Tool: "delete_file", Category: CategoryDelete, Level: RiskMedium, Scope: ScopeWorkspace, Targets: []string{"/w/a"}}
+	req := Request{Tool: "delete", Category: CategoryDelete, Level: RiskMedium, Scope: ScopeWorkspace, Targets: []string{"/w/a"}}
 
 	if d, _ := engine.Authorize(context.Background(), req); !d.Allow || asked != 1 {
 		t.Fatalf("first decision = %+v asked=%d, want ask once", d, asked)
@@ -136,7 +136,7 @@ func TestEngineAutoBoundary(t *testing.T) {
 
 func TestEngineNoChannelFailsClosed(t *testing.T) {
 	engine := &Engine{}
-	decision, _ := engine.Authorize(context.Background(), Request{Tool: "delete_file", Category: CategoryDelete, Level: RiskMedium})
+	decision, _ := engine.Authorize(context.Background(), Request{Tool: "delete", Category: CategoryDelete, Level: RiskMedium})
 	if decision.Allow || !strings.Contains(decision.Reason, "no approval channel") {
 		t.Fatalf("decision = %+v, want fail closed", decision)
 	}
@@ -155,7 +155,7 @@ func TestEngineAuditAndHumanGrant(t *testing.T) {
 		},
 		Audit: func(ev AuditEvent) { events = append(events, ev) },
 	}
-	req := Request{Tool: "write_file", Category: CategoryWriteSoftware, Level: RiskHigh, Scope: "skills", Targets: []string{"/s/a"}}
+	req := Request{Tool: "write", Category: CategoryWriteSoftware, Level: RiskHigh, Scope: "skills", Targets: []string{"/s/a"}}
 	if d, _ := engine.Authorize(context.Background(), req); !d.Allow {
 		t.Fatalf("decision = %+v", d)
 	}
@@ -173,7 +173,7 @@ func TestGrantStorePersistenceAndRevoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenGrantStore: %v", err)
 	}
-	req := Request{Tool: "delete_file", Category: CategoryDelete, Level: RiskMedium, Scope: ScopeWorkspace, Targets: []string{"/w/a", "/w/b"}}
+	req := Request{Tool: "delete", Category: CategoryDelete, Level: RiskMedium, Scope: ScopeWorkspace, Targets: []string{"/w/a", "/w/b"}}
 	if err := store.Record(req, Decision{Allow: true, Grant: GrantAlways}); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestGrantStorePersistenceAndRevoke(t *testing.T) {
 		t.Fatal("persisted grant not restored")
 	}
 
-	sessionReq := Request{Tool: "write_file", Category: CategoryWriteSoftware, Scope: "skills", Targets: []string{"/s/x"}}
+	sessionReq := Request{Tool: "write", Category: CategoryWriteSoftware, Scope: "skills", Targets: []string{"/s/x"}}
 	if err := store.Record(sessionReq, Decision{Allow: true, Grant: GrantSession}); err != nil {
 		t.Fatalf("Record session: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestGrantStorePersistenceAndRevoke(t *testing.T) {
 
 func TestGrantStoreIgnoresExpired(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "approvals.json")
-	expired := `{"grants":[{"key":"delete_file|delete|workspace|/w/a","tool":"delete_file","category":"delete","scope":"workspace","targets":["/w/a"],"grant":"always","granted_at":"2026-01-01T00:00:00Z","expires_at":"2026-01-02T00:00:00Z"}]}`
+	expired := `{"grants":[{"key":"delete|delete|workspace|/w/a","tool":"delete","category":"delete","scope":"workspace","targets":["/w/a"],"grant":"always","granted_at":"2026-01-01T00:00:00Z","expires_at":"2026-01-02T00:00:00Z"}]}`
 	if err := os.WriteFile(path, []byte(expired), 0o600); err != nil {
 		t.Fatalf("write approvals: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestGrantStoreIgnoresExpired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenGrantStore: %v", err)
 	}
-	req := Request{Tool: "delete_file", Category: CategoryDelete, Scope: ScopeWorkspace, Targets: []string{"/w/a"}}
+	req := Request{Tool: "delete", Category: CategoryDelete, Scope: ScopeWorkspace, Targets: []string{"/w/a"}}
 	if _, ok := store.Lookup(req); ok {
 		t.Fatal("expired grant must not be honoured")
 	}
@@ -226,8 +226,8 @@ func TestGrantStoreIgnoresExpired(t *testing.T) {
 }
 
 func TestGrantKeyIgnoresTargetOrder(t *testing.T) {
-	a := Request{Tool: "delete_file", Category: CategoryDelete, Scope: ScopeWorkspace, Targets: []string{"/w/a", "/w/b"}}
-	b := Request{Tool: "delete_file", Category: CategoryDelete, Scope: ScopeWorkspace, Targets: []string{"/w/b", "/w/a"}}
+	a := Request{Tool: "delete", Category: CategoryDelete, Scope: ScopeWorkspace, Targets: []string{"/w/a", "/w/b"}}
+	b := Request{Tool: "delete", Category: CategoryDelete, Scope: ScopeWorkspace, Targets: []string{"/w/b", "/w/a"}}
 	if grantKey(a) != grantKey(b) {
 		t.Fatalf("grant keys differ by target order: %q vs %q", grantKey(a), grantKey(b))
 	}
@@ -245,14 +245,14 @@ func TestGrantEntryExpiry(t *testing.T) {
 }
 
 func TestAssessMCPCall(t *testing.T) {
-	assessment := AssessMCPCall("fs", "write_file")
+	assessment := AssessMCPCall("fs", "write")
 	if assessment.Verdict != VerdictNeedsApproval {
 		t.Fatalf("verdict = %v, want needs-approval", assessment.Verdict)
 	}
 	if assessment.Risk.Category != CategoryMCPCall || assessment.Risk.Level != RiskHigh {
 		t.Fatalf("risk = %+v", assessment.Risk)
 	}
-	if len(assessment.Risk.Targets) != 2 || assessment.Risk.Targets[0] != "fs" || assessment.Risk.Targets[1] != "write_file" {
+	if len(assessment.Risk.Targets) != 2 || assessment.Risk.Targets[0] != "fs" || assessment.Risk.Targets[1] != "write" {
 		t.Fatalf("targets = %v, want [server tool] granularity", assessment.Risk.Targets)
 	}
 	if assessment.Risk.Reversible {

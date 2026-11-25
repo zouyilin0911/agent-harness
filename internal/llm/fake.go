@@ -23,7 +23,7 @@ func NewFakeProvider(script ...Response) *FakeProvider {
 }
 
 // NewDefaultFakeProvider 返回 demo 默认的三轮脚本：
-// list_dir -> write_file -> finish。
+// list -> write -> finish。
 func NewDefaultFakeProvider() *FakeProvider {
 	return NewFakeProvider(DefaultFakeScript()...)
 }
@@ -35,7 +35,7 @@ func DefaultFakeScript() []Response {
 			Message: schema.Message{
 				Role: schema.RoleAssistant,
 				ToolCalls: []schema.ToolCall{
-					{Name: "list_dir", Arguments: map[string]any{"path": "."}},
+					{Name: "list", Arguments: map[string]any{"path": "."}},
 				},
 			},
 			Usage: schema.Usage{PromptTokens: 120, CompletionTokens: 40, TotalTokens: 160},
@@ -44,7 +44,7 @@ func DefaultFakeScript() []Response {
 			Message: schema.Message{
 				Role: schema.RoleAssistant,
 				ToolCalls: []schema.ToolCall{
-					{Name: "write_file", Arguments: map[string]any{"path": "hello.txt", "content": "hello harness\n"}},
+					{Name: "write", Arguments: map[string]any{"path": "hello.txt", "content": "hello harness\n"}},
 				},
 			},
 			Usage: schema.Usage{PromptTokens: 120, CompletionTokens: 40, TotalTokens: 160},

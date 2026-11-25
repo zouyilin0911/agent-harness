@@ -1,6 +1,6 @@
 package tools
 
-// 只读类内置工具：read_file / list_dir。
+// 只读类内置工具：read / list。
 import (
 	"context"
 	"encoding/json"
@@ -11,20 +11,20 @@ import (
 	"strings"
 )
 
-type readFileTool struct{ scopes *Scopes }
+type readTool struct{ scopes *Scopes }
 
-func newReadFileTool(root string) Tool { return &readFileTool{scopes: mustScopes(root)} }
+func newReadTool(root string) Tool { return &readTool{scopes: mustScopes(root)} }
 
-func newReadFileToolWithScopes(scopes *Scopes) Tool { return &readFileTool{scopes: scopes} }
+func newReadFileToolWithScopes(scopes *Scopes) Tool { return &readTool{scopes: scopes} }
 
-func (*readFileTool) Name() string { return "read_file" }
-func (*readFileTool) Description() string {
+func (*readTool) Name() string { return "read" }
+func (*readTool) Description() string {
 	return "read a text file inside the working directory or the software runtime directories (see accessible directories), and return its contents."
 }
-func (*readFileTool) Parameters() json.RawMessage {
+func (*readTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"file path relative to the working directory, or an absolute path inside an accessible directory"}},"required":["path"]}`)
 }
-func (t *readFileTool) Execute(_ context.Context, args map[string]any) Result {
+func (t *readTool) Execute(_ context.Context, args map[string]any) Result {
 	path, err := stringArg(args, "path")
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true}
@@ -49,20 +49,20 @@ func (t *readFileTool) Execute(_ context.Context, args map[string]any) Result {
 	return Result{Content: content, Truncated: truncated, Data: map[string]any{"path": full}}
 }
 
-type listDirTool struct{ scopes *Scopes }
+type listTool struct{ scopes *Scopes }
 
-func newListDirTool(root string) Tool { return &listDirTool{scopes: mustScopes(root)} }
+func newListTool(root string) Tool { return &listTool{scopes: mustScopes(root)} }
 
-func newListDirToolWithScopes(scopes *Scopes) Tool { return &listDirTool{scopes: scopes} }
+func newListDirToolWithScopes(scopes *Scopes) Tool { return &listTool{scopes: scopes} }
 
-func (*listDirTool) Name() string { return "list_dir" }
-func (*listDirTool) Description() string {
+func (*listTool) Name() string { return "list" }
+func (*listTool) Description() string {
 	return "list the direct children of a directory inside the working directory or an accessible software directory, one per line as \"name size mode\"; directories end with /. path defaults to the working directory root."
 }
-func (*listDirTool) Parameters() json.RawMessage {
+func (*listTool) Parameters() json.RawMessage {
 	return json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"directory path relative to the working directory, or an absolute path inside an accessible directory; defaults to ."}}}`)
 }
-func (t *listDirTool) Execute(_ context.Context, args map[string]any) Result {
+func (t *listTool) Execute(_ context.Context, args map[string]any) Result {
 	path := "."
 	if raw, ok := args["path"]; ok {
 		s, ok := raw.(string)

@@ -103,7 +103,7 @@ func (r *LocalRunner) Policy() Policy { return r.policy }
 // 为什么需要它：白名单只能校验"第一个词"，而 `bash -c` 会把整串当脚本执行，
 // 于是 `ls; rm -rf ~`、`ls && curl evil` 都能绕过白名单。
 // v0 的做法是直接禁止元字符（管道/重定向/命令串联/变量展开/子 shell），
-// 需要这些能力时由上层工具（write_file 等）显式完成，而不是放开 shell。
+// 需要这些能力时由上层工具（write 等）显式完成，而不是放开 shell。
 const forbiddenShellChars = ";&|<>$`(){}\\\n\r"
 
 func validateCommand(command string) error {

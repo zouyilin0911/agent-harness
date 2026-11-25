@@ -601,7 +601,7 @@ type Sandbox interface {
 | D7 | 主 agent 是否在沙箱内 | **不在** | 主 agent 的 `ToolSet` 只含 `plan / spawn / join / ask_human / complete_task`；任何 `bash/exec` 类工具在装配期就被剔除，策略层再兜一层 deny |
 | D8 | 记忆蒸馏时机 | **会话结束 + 手动命令** | 会话结束触发一次蒸馏；压缩时只追加 `memory/session/<runID>/candidates.md`，不写 `user/`、`project/` |
 
-**D7 的一个副作用要在实现时注意**：主 agent 看不到文件内容，只能看子 agent 的 `Artifact.Summary` 与 `Paths`。若它需要"看一眼"某个文件，走 `read_file` 这类**只读工具直连**（不进沙箱），并在事件里记 `policy=readonly`。这条口子必须窄：只读、限路径、限大小。
+**D7 的一个副作用要在实现时注意**：主 agent 看不到文件内容，只能看子 agent 的 `Artifact.Summary` 与 `Paths`。若它需要"看一眼"某个文件，走 `read` 这类**只读工具直连**（不进沙箱），并在事件里记 `policy=readonly`。这条口子必须窄：只读、限路径、限大小。
 
 ---
 

@@ -42,7 +42,7 @@
 - [x] **#3 记忆分层**：MD 真源（user/project/session）+ 仓库内 `runlog/ai-agent/` 默认根 + 派生索引（倒排/向量）+ `memory_note` / `memory_recall` 工具。原 F:/ai-agent/ 已迁移。
 - [x] **#2 终端彩色输出**：`internal/termio`（TTY + NO_COLOR 检测），日志 `[Info]/[Warn]/[Error]` 标记、
   verbose 事件流、交互错误与上下文行均着色；只染 stderr/stdout，`app.log` 保持纯文本。新增 `-color`。
-- [x] **#8 删除权限（先做最小版）**：`delete_file` 锁在 `-dir` 内、拒 symlink / 递归，
+- [x] **#8 删除权限（先做最小版）**：`delete` 锁在 `-dir` 内、拒 symlink / 递归，
   经 `tools.WithApprover` 人工确认；交互模式复用 REPL scanner 弹 `y/N`，非交互默认拒绝。
 - [x] **运行结束打印上下文用量**：`Result.ContextTokens/ContextLimit`，run.finished 事件与
   交互每轮都回显 `context=used/limit (pct)`，与累计 `total_tokens` 分开。
@@ -91,7 +91,7 @@
 - **审计结果（2026-11-23，全量 grep `os.Create|os.WriteFile|os.MkdirAll|CreateTemp`）**：
   - `event/`、`memory/`、`logx/`、`event/calllog.go` → 全部落在 `data_dir`（`var/runs/...`、`var/logs/...`）✓
   - `skills/`（`create_tool` 写 tool.json / main.py / SKILL.md）→ 落在 `skills_dir`（绝对路径，与 workdir 无关）✓
-  - `tools/builtin.go` 的 `write_file` / `rename_file` → workdir，**这是 agent 的任务产出，应当如此** ✓
+  - `tools/builtin.go` 的 `write` / `move` → workdir，**这是 agent 的任务产出，应当如此** ✓
   - 唯一残留：`skills.defaultArgvRunner()` 的兜底 `policy.WorkDir = "."`（仅当调用方没注入 runner 时生效），
     此时 smoke test 的 cwd 是进程 cwd。生产路径已由 `main` 注入带 workdir 的 runner，风险低；
     建议后续把兜底改成 `os.MkdirTemp` 的临时目录。
@@ -126,12 +126,12 @@
 - 保留：未来要换 Bing/Serper/SearXNG，再加 skill 通道即可（接口不变）。
 
 ### [~] 8. 权限系统（危险操作需权限 + 人工确认）
-- 已做最小版：`delete_file` 走 `tools.Approver` 人工确认（交互模式 y/N，非交互默认拒绝），
+- 已做最小版：`delete` 走 `tools.Approver` 人工确认（交互模式 y/N，非交互默认拒绝），
   且锁在 `-dir` 内、拒 symlink / 递归删除。
 - 已做（2026-11-23 追加）：
   - 删除被用户拒绝后，**整个会话内**再次请求直接挡掉、不再弹确认；普通聊天不解除，
     只有用户明确再次提到该路径才通过 `GrantDeletions` 恢复询问（避免每轮重复打扰）。
-  - 本轮经 `write_file` 写出的程序若被 `exec` 命令引用（`go run wxcheck/main.go`、
+  - 本轮经 `write` 写出的程序若被 `exec` 命令引用（`go run wxcheck/main.go`、
     `go run ./wxcheck` 等），执行前必须人工确认；非交互默认拒绝，拒绝后同轮不重试。
   - system prompt 明确服务端工具名（`deepseek_web_search` / `deepseek_read_url`）并要求优先使用，
     避免模型误判"无联网工具"而写临时 Go 程序抓网页。
@@ -156,7 +156,7 @@
     `VerdictSafe / VerdictNeedsApproval / VerdictDenied`；`assessExec` 覆盖自写程序执行。
   - 工作区：写/移动 = safe，删除 = needs-approval（medium，不可回滚）；
     技能/记忆目录 = needs-approval（high，覆盖/移动归一成 `write-software`）；日志数据目录 = denied。
-  - `delete_file` / `write_file` / `rename_file` / `exec` 都已改为「先校验、再授权」，
+  - `delete` / `write` / `move` / `exec` 都已改为「先校验、再授权」，
     多路径 / rename 两端用 `combineAssessments` 取更严的判定。
 - **未做**：`exec` 命令涉及的路径粗粒度 scope 校验（现在只判"是否执行本轮写出的程序"）。
 - **补充（2026-11-25）**：MCP 调用已归入同一套判定——`policy.AssessMCPCall`

@@ -18,7 +18,7 @@ func TestCallLogWritesApprovalDecision(t *testing.T) {
 	}
 	defer sink.Close()
 
-	payload := []byte(`{"tool":"delete_file","category":"delete","level":"medium","scope":"workspace","targets":["/w/a"],"summary":"delete a?","allow":true,"grant":"session","decided_by":"human"}`)
+	payload := []byte(`{"tool":"delete","category":"delete","level":"medium","scope":"workspace","targets":["/w/a"],"summary":"delete a?","allow":true,"grant":"session","decided_by":"human"}`)
 	if err := sink.Emit(schema.Event{
 		RunID:   "run-1",
 		AgentID: "main",
@@ -39,7 +39,7 @@ func TestCallLogWritesApprovalDecision(t *testing.T) {
 		`"decided_by":"human"`,
 		`"allow":true`,
 		`"grant":"session"`,
-		`"tool":"delete_file"`,
+		`"tool":"delete"`,
 	} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("approval line missing %s: %s", want, line)

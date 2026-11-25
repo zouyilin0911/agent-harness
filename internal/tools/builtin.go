@@ -19,7 +19,7 @@ import (
 
 const maxReadBytes = 1 << 20 // 1 MiB
 
-// turnState 是本轮对话的共享状态，串起 write_file 与 exec：
+// turnState 是本轮对话的共享状态，串起 write 与 exec：
 // agent 本轮写出的文件，在执行引用到它的命令前必须人工确认。
 // 每轮由 REPL 通过 Resettable.Reset 清空，不跨轮累积。
 type turnState struct {
@@ -84,9 +84,9 @@ func (s *turnState) markDeclinedExec(command string) {
 	s.declinedExec[command] = struct{}{}
 }
 
-// NewBuiltinSet 返回内置工具：read_file / write_file / list_dir / rename_file /
-// delete_file / exec / finish。
-// 文件类工具被限制在工作区内；delete_file 与"执行本轮写出的程序"都要求人工确认
+// NewBuiltinSet 返回内置工具：read / write / list / move /
+// delete / exec / finish。
+// 文件类工具被限制在工作区内；delete 与"执行本轮写出的程序"都要求人工确认
 // （见 tools.Approver）；exec 通过 runner 执行。
 func NewBuiltinSet(root string, runner sandbox.Runner) []Tool {
 	return NewBuiltinSetWithScopes(root, nil, runner)

@@ -31,7 +31,7 @@ func TestRunEventTreeAndMemoryIsolation(t *testing.T) {
 		llm.Response{Message: schema.Message{
 			Role: schema.RoleAssistant,
 			ToolCalls: []schema.ToolCall{
-				{ID: "call-1", Name: "read_file", Arguments: map[string]any{"path": "input.txt"}},
+				{ID: "call-1", Name: "read", Arguments: map[string]any{"path": "input.txt"}},
 			},
 		}},
 		llm.Response{Message: schema.Message{
@@ -103,7 +103,7 @@ func TestParentMemoryContainsOnlySummary(t *testing.T) {
 		llm.Response{Message: schema.Message{
 			Role: schema.RoleAssistant,
 			ToolCalls: []schema.ToolCall{
-				{ID: "child-1", Name: "read_file", Arguments: map[string]any{"path": "input.txt"}},
+				{ID: "child-1", Name: "read", Arguments: map[string]any{"path": "input.txt"}},
 			},
 		}},
 		llm.Response{Message: schema.Message{
@@ -175,7 +175,7 @@ func TestParentMemoryContainsOnlySummary(t *testing.T) {
 		if strings.Contains(msg.Content, "child-data") {
 			t.Fatalf("parent memory leaked child content: %q", msg.Content)
 		}
-		if msg.Role == schema.RoleTool && msg.Name == "read_file" {
+		if msg.Role == schema.RoleTool && msg.Name == "read" {
 			t.Fatal("parent memory leaked child tool message")
 		}
 		if msg.Role == schema.RoleTool && msg.Name == tools.SpawnAgentToolName {
@@ -239,7 +239,7 @@ func TestRunMaxStepsBudget(t *testing.T) {
 	step := llm.Response{Message: schema.Message{
 		Role: schema.RoleAssistant,
 		ToolCalls: []schema.ToolCall{
-			{ID: "call-1", Name: "list_dir", Arguments: map[string]any{"path": "."}},
+			{ID: "call-1", Name: "list", Arguments: map[string]any{"path": "."}},
 		},
 	}}
 	provider := llm.NewFakeProvider(step, step, step)

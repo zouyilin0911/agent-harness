@@ -14,7 +14,7 @@ func TestDeleteFileRequiresConfirmation(t *testing.T) {
 	if err := os.WriteFile(path, []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tool := newDeleteFileTool(root)
+	tool := newDeleteTool(root)
 
 	// 非交互：没有 Approver，必须拒绝且文件仍在。
 	res := tool.Execute(context.Background(), map[string]any{"path": "a.txt"})
@@ -43,7 +43,7 @@ func TestDeleteFileWithApproval(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tool := newDeleteFileTool(root)
+	tool := newDeleteTool(root)
 	ctx := WithApprover(context.Background(), func(prompt string) bool {
 		return strings.Contains(prompt, "a.txt") && strings.Contains(prompt, "b.txt")
 	})
@@ -66,7 +66,7 @@ func TestDeleteFileStaysInWorkspace(t *testing.T) {
 	}
 	defer os.Remove(outside)
 
-	tool := newDeleteFileTool(root)
+	tool := newDeleteTool(root)
 	ctx := WithApprover(context.Background(), func(string) bool { return true })
 
 	res := tool.Execute(ctx, map[string]any{"path": "../outside-delete-test.txt"})
@@ -89,7 +89,7 @@ func TestDeleteFileRejectsSymlink(t *testing.T) {
 	if err := os.Symlink("target", filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
-	tool := newDeleteFileTool(root)
+	tool := newDeleteTool(root)
 	ctx := WithApprover(context.Background(), func(string) bool { return true })
 	res := tool.Execute(ctx, map[string]any{"path": "link"})
 	if !res.IsError || !strings.Contains(res.Content, "symlink") {
@@ -106,7 +106,7 @@ func TestDeleteFileNoRetryAfterDenial(t *testing.T) {
 	if err := os.WriteFile(path, []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tool := newDeleteFileTool(root).(*deleteFileTool)
+	tool := newDeleteTool(root).(*deleteTool)
 
 	prompts := 0
 	ctx := WithApprover(context.Background(), func(string) bool {
@@ -161,7 +161,7 @@ func TestDeleteFileDeclinedBatchBlocksSubset(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tool := newDeleteFileTool(root).(*deleteFileTool)
+	tool := newDeleteTool(root).(*deleteTool)
 	prompts := 0
 	ctx := WithApprover(context.Background(), func(string) bool { prompts++; return false })
 
@@ -184,7 +184,7 @@ func TestDeleteGrantOnlyMatchingPath(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tool := newDeleteFileTool(root).(*deleteFileTool)
+	tool := newDeleteTool(root).(*deleteTool)
 	ctx := WithApprover(context.Background(), func(string) bool { return false })
 	tool.Execute(ctx, map[string]any{"paths": []any{"a.txt", "b.txt"}})
 
@@ -209,7 +209,7 @@ func TestDeleteFileRejectsNonEmptyDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "x"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tool := newDeleteFileTool(root)
+	tool := newDeleteTool(root)
 	ctx := WithApprover(context.Background(), func(string) bool { return true })
 	res := tool.Execute(ctx, map[string]any{"path": "sub"})
 	if !res.IsError || !strings.Contains(res.Content, "non-empty") {

@@ -11,7 +11,7 @@ import (
 	"github.com/zouyilin0911/ai_agent/internal/tools"
 )
 
-// 验证交互 REPL 注入的 Approver 确实能驱动 delete_file：
+// 验证交互 REPL 注入的 Approver 确实能驱动 delete：
 // 控制台回答 y 才删除，回答 n 则保留。危险工具与 REPL 共用同一个 scanner，
 // 所以这里必须走完整的 runInteractive 路径。
 func TestInteractiveDeleteApproval(t *testing.T) {
@@ -31,9 +31,9 @@ func TestInteractiveDeleteApproval(t *testing.T) {
 			}
 			reg := tools.NewRegistry()
 			reg.MustRegister(tools.NewBuiltinSet(root, nil)...)
-			deleteTool, ok := reg.Get("delete_file")
+			deleteTool, ok := reg.Get("delete")
 			if !ok {
-				t.Fatal("delete_file not registered")
+				t.Fatal("delete not registered")
 			}
 
 			var out strings.Builder
@@ -74,7 +74,7 @@ func TestInteractiveAlwaysGrantPersists(t *testing.T) {
 	}
 	reg := tools.NewRegistry()
 	reg.MustRegister(tools.NewBuiltinSet(root, nil)...)
-	deleteTool, _ := reg.Get("delete_file")
+	deleteTool, _ := reg.Get("delete")
 
 	var out strings.Builder
 	turn := func(ctx context.Context, line string) (string, error) {

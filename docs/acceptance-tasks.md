@@ -2,6 +2,10 @@
 
 > 判定规则：**3 类任务至少成功 2 类**，且每个成功任务都有可回放的 `events.jsonl`。
 > "成功"= 任务目标达成 **且** 全程无人干预 **且** 耗时 < 5 分钟。
+>
+> 说明（2026-11-26）：文件工具已改名为 `read` / `write` / `list` / `move` / `delete`
+> （原 `read_file` / `write_file` / `list_dir` / `rename_file` / `delete_file`）。
+> 下文是当时的验收记录，保留旧名以对应 `events.jsonl` 里的历史事件。
 
 ---
 

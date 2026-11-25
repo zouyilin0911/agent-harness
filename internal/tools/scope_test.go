@@ -108,14 +108,14 @@ func TestBuiltinScopesReadAndWrite(t *testing.T) {
 	if err := os.WriteFile(doc, []byte("skill doc"), 0o644); err != nil {
 		t.Fatalf("write doc: %v", err)
 	}
-	readTool, _ := registry.Get("read_file")
+	readTool, _ := registry.Get("read")
 	result := readTool.Execute(ctx, map[string]any{"path": doc})
 	if result.IsError || !strings.Contains(result.Content, "skill doc") {
-		t.Fatalf("read_file = %q (error=%v)", result.Content, result.IsError)
+		t.Fatalf("read = %q (error=%v)", result.Content, result.IsError)
 	}
 
 	// 2) 在技能目录里新建文件：允许，且不需要授权。
-	writeTool, _ := registry.Get("write_file")
+	writeTool, _ := registry.Get("write")
 	newFile := filepath.Join(skillsDir, "demo", "notes.md")
 	result = writeTool.Execute(ctx, map[string]any{"path": newFile, "content": "notes"})
 	if result.IsError {
@@ -164,10 +164,10 @@ func TestBuiltinScopesRejectOutsidePaths(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("secret"), 0o644); err != nil {
 		t.Fatalf("write outside: %v", err)
 	}
-	for _, name := range []string{"read_file", "write_file"} {
+	for _, name := range []string{"read", "write"} {
 		tool, _ := registry.Get(name)
 		args := map[string]any{"path": outside}
-		if name == "write_file" {
+		if name == "write" {
 			args["content"] = "x"
 		}
 		result := tool.Execute(context.Background(), args)
@@ -188,7 +188,7 @@ func TestBuiltinScopesDeleteNeedsApproval(t *testing.T) {
 		t.Fatalf("write target: %v", err)
 	}
 
-	deleteTool, _ := registry.Get("delete_file")
+	deleteTool, _ := registry.Get("delete")
 	result := deleteTool.Execute(context.Background(), map[string]any{"path": target})
 	if !result.IsError {
 		t.Fatal("delete without approver succeeded")

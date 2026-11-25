@@ -21,7 +21,7 @@ bash scripts/demo.sh
 run id: 20261122-072346-739749
 model: fake
 steps: 3
-tool calls: list_dir, write_file, finish
+tool calls: list, write, finish
 tokens: prompt=360 completion=120 total=480
 summary: listed workspace and wrote hello.txt
 events: .../var/runs/20261122-072346-739749/events.jsonl
@@ -295,10 +295,32 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
 
 ---
 
+## 内置工具
+
+工具名刻意用**单字动词**（`read` / `write` / `list` / `move` / `delete` / `exec`）：
+这类名字在训练数据里出现得多，模型调用时更少出现"名字抄错、参数拼错"。
+2026-11-26 之前叫 `read_file` / `write_file` / `list_dir` / `rename_file` / `delete_file`。
+
+| 工具 | 作用 | 约束 |
+| --- | --- | --- |
+| `read` | 读文本文件（≤1 MiB） | 只读，超限会截断 |
+| `list` | 列目录，一行一个 `name size mode` | 目录以 `/` 结尾 |
+| `write` | 新建或覆盖文件，自动建父目录 | 写软件运行目录需确认 |
+| `move` | 移动 / 重命名 | 软件目录内移动需确认 |
+| `delete` | 删除文件或空目录 | 需确认；拒 symlink / 递归删除 |
+| `exec` | 执行单条命令 | 白名单 + 超时；执行本轮写出的程序需确认 |
+| `finish` | 结束并给出摘要 | 每轮必须以它收尾 |
+| `read_skill` | 按名字读 `SKILL.md` | 有已加载技能时才注册 |
+| `memory_note` / `memory_recall` | 写候选记忆 / 按关键词召回 | 只能写 `session/<run>/candidates.md` |
+| `spawn_agent` | 派生隔离子 agent | 预算对半切，工具集去掉自身 |
+| `create_tool` | 现场学一个新工具 | 仅 `-learn` 时注册 |
+
+MCP 工具统一是 `mcp_<server>_<tool>`，与前缀隔离，不会和内置名冲突。
+
 ## 安全边界（v0 的已知限制）
 
 - 沙箱是**本机进程 + 白名单 + 元字符拦截**，不是容器隔离。不可信代码不要交给它。
-- 命令只允许单条简单命令（禁止 `; & | < > $ \` ( ) { }` 与换行），需要写文件请用 `write_file`。
+- 命令只允许单条简单命令（禁止 `; & | < > $ \` ( ) { }` 与换行），需要写文件请用 `write`。
 - 文件工具限制在**工作区 + 软件运行目录**内：相对路径只在工作区解析，绝对路径必须落在某个放行目录里，
   `..` 与符号链接逃逸会被拒绝。放行目录与写权限：
 
@@ -322,7 +344,7 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
     不会每轮拿同一个文件来烦用户；只有用户自己明确再次提到该路径才恢复询问。
   - 每次决策写 `calls.jsonl`（`kind: approval.decision`，含 tool / category / level / scope /
     targets / allow / grant / decided_by），可按 run 复盘"谁批的、批了什么"。
-- **运行 agent 自己写出的程序需要确认**：本轮经 `write_file` 写出的文件，若被执行命令引用
+- **运行 agent 自己写出的程序需要确认**：本轮经 `write` 写出的文件，若被执行命令引用
   （`go run wxcheck/main.go`、`go run ./wxcheck` 等），走同一条授权链（`category=exec`）；
   非交互 run 没有确认通道时一律拒绝。拒绝后同轮不再重试，下一轮需重新写出并重新确认。
 - `zlog.Fatal` 在整个 harness 内禁用（它会 `os.Exit(1)`）。

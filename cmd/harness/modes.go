@@ -36,7 +36,7 @@ func recallMemory(mem *memoryEnv, query string) int {
 // runChat 跑交互模式：每轮重置工具状态，再把本轮的上下文用量附在回答后面。
 func runChat(rt *runtimeState, ts *toolset, env *agentEnv, lay layout) int {
 	err := runInteractive(rt.ctx, func(ctx context.Context, line string) (string, error) {
-		resetTurnTools(ts.builtins)       // 只重置本轮状态（write_file/exec 关联）
+		resetTurnTools(ts.builtins)       // 只重置本轮状态（write/exec 关联）
 		grantDeletions(ts.builtins, line) // 用户明确再提路径才解除会话级删除拒绝
 		result, runErr := env.engine.Run(ctx, line)
 		if runErr != nil {

@@ -93,7 +93,7 @@ func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout 
 			continue
 		}
 
-		// 危险操作（如 delete_file）走同一个 scanner 做人工确认；
+		// 危险操作（如 delete）走同一个 scanner 做人工确认；
 		// 授权链在引擎里（策略 / 已授权 / 自动），这里只提供"问人"这一环。
 		turnCtx := policy.WithAuthorizer(ctx, auth.WithAsk(ask))
 		out, err := turn(turnCtx, line)

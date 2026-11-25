@@ -16,9 +16,9 @@ func TestCompactDropsHeadAndKeepsRecent(t *testing.T) {
 	msgs := []schema.Message{
 		{Role: schema.RoleUser, Content: "build a word counter skill"},
 		{Role: schema.RoleAssistant, ToolCalls: []schema.ToolCall{
-			{ID: "call-1", Name: "write_file", Arguments: map[string]any{"path": "main.py"}},
+			{ID: "call-1", Name: "write", Arguments: map[string]any{"path": "main.py"}},
 		}},
-		{Role: schema.RoleTool, ToolCallID: "call-1", Name: "write_file", Content: strings.Repeat("a", 4000)},
+		{Role: schema.RoleTool, ToolCallID: "call-1", Name: "write", Content: strings.Repeat("a", 4000)},
 		{Role: schema.RoleAssistant, Content: "wrote the script"},
 		{Role: schema.RoleUser, Content: "now run it"},
 		{Role: schema.RoleAssistant, ToolCalls: []schema.ToolCall{
@@ -54,7 +54,7 @@ func TestCompactDropsHeadAndKeepsRecent(t *testing.T) {
 	if digest.Role != schema.RoleUser {
 		t.Fatalf("digest role = %q, want user", digest.Role)
 	}
-	for _, want := range []string{compactMarker, "build a word counter skill", "write_file"} {
+	for _, want := range []string{compactMarker, "build a word counter skill", "write"} {
 		if !strings.Contains(digest.Content, want) {
 			t.Fatalf("digest missing %q: %s", want, digest.Content)
 		}

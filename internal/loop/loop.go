@@ -443,7 +443,7 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			toolResult := e.tools.Execute(ctx, call.Name, call.Arguments)
 			result.ToolCalls = append(result.ToolCalls, call.Name)
 
-			// 单条工具结果在进入 memory 前先裁剪：read_file / exec 动辄十几 KB，
+			// 单条工具结果在进入 memory 前先裁剪：read / exec 动辄十几 KB，
 			// 原样落进历史意味着之后每一步都要为它再付一次 token。
 			content, clipped := memory.ClipToolResult(toolResult.Content, e.toolResultChars)
 			e.emit(schema.KindToolResult, map[string]any{

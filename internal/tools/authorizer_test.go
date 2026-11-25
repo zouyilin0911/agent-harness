@@ -35,7 +35,7 @@ func TestAutoDoesNotApproveDelete(t *testing.T) {
 	}
 	registry := NewRegistry()
 	registry.MustRegister(NewBuiltinSet(root, nil)...)
-	deleteTool, _ := registry.Get("delete_file")
+	deleteTool, _ := registry.Get("delete")
 
 	ctx := policy.WithAuthorizer(context.Background(), &policy.Engine{Auto: true})
 	result := deleteTool.Execute(ctx, map[string]any{"path": "a.txt"})
@@ -62,7 +62,7 @@ func TestAutoDoesNotApproveSoftwareOverwrite(t *testing.T) {
 	registry.MustRegister(NewBuiltinSetWithScopes(workDir, []Scope{
 		{Dir: skillsDir, Label: "skills", Writable: true, Sensitive: true},
 	}, nil)...)
-	writeTool, _ := registry.Get("write_file")
+	writeTool, _ := registry.Get("write")
 
 	ctx := policy.WithAuthorizer(context.Background(), &policy.Engine{Auto: true})
 	result := writeTool.Execute(ctx, map[string]any{"path": target, "content": "hacked"})

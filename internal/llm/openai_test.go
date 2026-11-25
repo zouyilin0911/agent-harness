@@ -46,7 +46,7 @@ func TestOpenAIChatParsesToolCallsAndUsage(t *testing.T) {
 		if body.Model != "test-model" || body.Stream || body.Temperature != 0.2 || body.MaxTokens != 128 {
 			t.Errorf("unexpected request body: %+v", body)
 		}
-		if len(body.Tools) != 1 || body.Tools[0].Function.Name != "list_dir" {
+		if len(body.Tools) != 1 || body.Tools[0].Function.Name != "list" {
 			t.Errorf("tools = %+v", body.Tools)
 		}
 		if len(body.Messages) != 1 || body.Messages[0].Role != "user" {
@@ -55,7 +55,7 @@ func TestOpenAIChatParsesToolCallsAndUsage(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
 			"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[
-				{"id":"call-x","type":"function","function":{"name":"list_dir","arguments":"{\"path\":\".\"}"}}
+				{"id":"call-x","type":"function","function":{"name":"list","arguments":"{\"path\":\".\"}"}}
 			]}}],
 			"usage":{"prompt_tokens":120,"completion_tokens":40,"total_tokens":160}
 		}`))
@@ -65,7 +65,7 @@ func TestOpenAIChatParsesToolCallsAndUsage(t *testing.T) {
 	provider := NewOpenAI(server.URL+"/", "test-key", "test-model")
 	resp, err := provider.Chat(context.Background(), Request{
 		Messages:    []schema.Message{{Role: schema.RoleUser, Content: "hello"}},
-		Tools:       []schema.ToolSpec{{Name: "list_dir", Description: "list files", Parameters: json.RawMessage(`{"type":"object"}`)}},
+		Tools:       []schema.ToolSpec{{Name: "list", Description: "list files", Parameters: json.RawMessage(`{"type":"object"}`)}},
 		Temperature: 0.2,
 		MaxTokens:   128,
 	})
@@ -76,7 +76,7 @@ func TestOpenAIChatParsesToolCallsAndUsage(t *testing.T) {
 		t.Fatalf("tool calls = %d, want 1", len(resp.Message.ToolCalls))
 	}
 	call := resp.Message.ToolCalls[0]
-	if call.ID != "call-x" || call.Name != "list_dir" {
+	if call.ID != "call-x" || call.Name != "list" {
 		t.Fatalf("tool call = %+v", call)
 	}
 	if call.Arguments["path"] != "." {

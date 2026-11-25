@@ -59,7 +59,7 @@ func TestEngineFakeThreeTurns(t *testing.T) {
 	if result.Steps != 3 {
 		t.Fatalf("steps = %d, want 3", result.Steps)
 	}
-	wantTools := []string{"list_dir", "write_file", "finish"}
+	wantTools := []string{"list", "write", "finish"}
 	if !reflect.DeepEqual(result.ToolCalls, wantTools) {
 		t.Fatalf("tool calls = %v, want %v", result.ToolCalls, wantTools)
 	}
@@ -229,7 +229,7 @@ func TestEngineDetectsStuckLoop(t *testing.T) {
 		return llm.Response{Message: schema.Message{
 			Role: schema.RoleAssistant,
 			ToolCalls: []schema.ToolCall{
-				{Name: "list_dir", Arguments: map[string]any{"path": "."}},
+				{Name: "list", Arguments: map[string]any{"path": "."}},
 			},
 		}}
 	}

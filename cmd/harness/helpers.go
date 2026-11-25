@@ -100,7 +100,7 @@ func resolveServerTools(mode string, fake bool) ([]llm.ServerTool, error) {
 	}
 }
 
-// resetTurnTools 在每轮对话开始前重置"本轮状态"（write_file/exec 的关联状态）。
+// resetTurnTools 在每轮对话开始前重置"本轮状态"（write/exec 的关联状态）。
 // 删除拒绝名单不在这里重置——它是会话级的，不随聊天轮次清除。
 func resetTurnTools(list []tools.Tool) {
 	for _, tool := range list {

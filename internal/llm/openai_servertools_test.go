@@ -39,7 +39,7 @@ func TestOpenAIEncodesServerTools(t *testing.T) {
 			{Role: schema.RoleAssistant, Content: "yes", ServerToolCalls: json.RawMessage(`[{"calls":[{"id":"s1"}]}]`),
 				Annotations: json.RawMessage(`[{"type":"url_citation"}]`), ReasoningContent: "thinking"},
 		},
-		Tools:       []schema.ToolSpec{{Name: "read_file", Description: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
+		Tools:       []schema.ToolSpec{{Name: "read", Description: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 		ServerTools: DeepSeekWebSearch(),
 	})
 	if err != nil {
