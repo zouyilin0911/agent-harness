@@ -23,7 +23,7 @@ func newWriteTool(root string, state *turnState) Tool {
 	return &writeTool{scopes: mustScopes(root), state: state}
 }
 
-func newWriteFileToolWithScopes(scopes *Scopes, state *turnState) Tool {
+func newWriteToolWithScopes(scopes *Scopes, state *turnState) Tool {
 	return &writeTool{scopes: scopes, state: state}
 }
 
@@ -106,7 +106,7 @@ type moveTool struct{ scopes *Scopes }
 
 func newMoveTool(root string) Tool { return &moveTool{scopes: mustScopes(root)} }
 
-func newRenameFileToolWithScopes(scopes *Scopes) Tool { return &moveTool{scopes: scopes} }
+func newMoveToolWithScopes(scopes *Scopes) Tool { return &moveTool{scopes: scopes} }
 
 func (*moveTool) Name() string { return "move" }
 func (*moveTool) Description() string {
@@ -210,7 +210,7 @@ func newDeleteTool(root string) Tool {
 	return &deleteTool{scopes: mustScopes(root), declined: make(map[string]struct{})}
 }
 
-func newDeleteFileToolWithScopes(scopes *Scopes) Tool {
+func newDeleteToolWithScopes(scopes *Scopes) Tool {
 	return &deleteTool{scopes: scopes, declined: make(map[string]struct{})}
 }
 

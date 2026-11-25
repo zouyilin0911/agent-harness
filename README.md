@@ -297,7 +297,7 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
 
 ## 内置工具
 
-工具名刻意用**单字动词**（`read` / `write` / `list` / `move` / `delete` / `exec`）：
+工具名刻意用**单字动词**（`read` / `write` / `edit` / `list` / `move` / `delete` / `exec`）：
 这类名字在训练数据里出现得多，模型调用时更少出现"名字抄错、参数拼错"。
 2026-11-26 之前叫 `read_file` / `write_file` / `list_dir` / `rename_file` / `delete_file`。
 
@@ -306,6 +306,7 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
 | `read` | 读文本文件（≤1 MiB） | 只读，超限会截断 |
 | `list` | 列目录，一行一个 `name size mode` | 目录以 `/` 结尾 |
 | `write` | 新建或覆盖文件，自动建父目录 | 写软件运行目录需确认 |
+| `edit` | 按 `old_string` → `new_string` 定点替换 | 要求唯一命中；`replace_all` 才能全替换 |
 | `move` | 移动 / 重命名 | 软件目录内移动需确认 |
 | `delete` | 删除文件或空目录 | 需确认；拒 symlink / 递归删除 |
 | `exec` | 执行单条命令 | 白名单 + 超时；执行本轮写出的程序需确认 |

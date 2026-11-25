@@ -15,7 +15,7 @@ type readTool struct{ scopes *Scopes }
 
 func newReadTool(root string) Tool { return &readTool{scopes: mustScopes(root)} }
 
-func newReadFileToolWithScopes(scopes *Scopes) Tool { return &readTool{scopes: scopes} }
+func newReadToolWithScopes(scopes *Scopes) Tool { return &readTool{scopes: scopes} }
 
 func (*readTool) Name() string { return "read" }
 func (*readTool) Description() string {
@@ -53,7 +53,7 @@ type listTool struct{ scopes *Scopes }
 
 func newListTool(root string) Tool { return &listTool{scopes: mustScopes(root)} }
 
-func newListDirToolWithScopes(scopes *Scopes) Tool { return &listTool{scopes: scopes} }
+func newListToolWithScopes(scopes *Scopes) Tool { return &listTool{scopes: scopes} }
 
 func (*listTool) Name() string { return "list" }
 func (*listTool) Description() string {

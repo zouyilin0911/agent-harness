@@ -103,11 +103,12 @@ func NewBuiltinSetWithScopes(workDir string, extra []Scope, runner sandbox.Runne
 	}
 	state := newTurnState()
 	return []Tool{
-		newReadFileToolWithScopes(scopes),
-		newWriteFileToolWithScopes(scopes, state),
-		newListDirToolWithScopes(scopes),
-		newRenameFileToolWithScopes(scopes),
-		newDeleteFileToolWithScopes(scopes),
+		newReadToolWithScopes(scopes),
+		newWriteToolWithScopes(scopes, state),
+		newEditToolWithScopes(scopes, state),
+		newListToolWithScopes(scopes),
+		newMoveToolWithScopes(scopes),
+		newDeleteToolWithScopes(scopes),
 		newExecToolWithScope(runner, state, scopes.Primary().Label),
 		newFinishTool(),
 	}
