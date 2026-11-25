@@ -209,3 +209,29 @@ internal/
 
 **仍未做**：`main.go` 拆分（P1-1，flag/config/记忆/DAG/交互仍在同一文件，目标 ≤200 行）；
 MCP 工具调用尚未纳入授权链（TODO #12 d）；策略规则仍无配置文件入口。
+
+---
+
+## 9. P1-1 组合根拆分（同日完成）
+
+`cmd/harness/main.go` 865 → **114 行**，只保留「解析 flag → 合并配置 → 解析路径 → 分发」。
+
+| 文件 | 职责 | 行数 |
+| --- | --- | --- |
+| `main.go` | 组合根：四步流程 + 各阶段调用 | 114 |
+| `flags.go` | `options` 结构、全部 flag、`-color`、`haveWork` 判断 | 164 |
+| `config_setup.go` | config.json + env + 显式 flag 的三层合并；`settingsFrom` | 115 |
+| `layout.go` | 绝对路径解析与「记忆 / 数据目录不嵌套」校验 | 82 |
+| `commands.go` | 本地命令分发（approvals / mcp / skills） | 43 |
+| `wiring.go` | 记忆环境、日志/总线/信号 ctx/授权链、工具集、引擎、spawn 工具 | 387 |
+| `prompt.go` | system prompt（缓存友好顺序）+ networkGuidance | 63 |
+| `modes.go` | 交互、单任务、reindex/recall 输出 | 82 |
+| `helpers.go` | 纯辅助函数（run id、目录校验、provider、summary、verboseSink） | 197 |
+
+拆分纪律：
+
+1. **阶段函数返回 error 而不是直接 `os.Exit`**，错误信息带原始前缀（如 `init logger failed: …`），
+   输出与拆分前逐字一致；
+2. **收尾顺序不变**：`stop → capability.CloseAll → bus.Close → logx.Close`，由 `defer` 逆序保证；
+3. `dagDemo` 仍在工具集装配之前，`reindex/recall` 仍不启动事件总线；
+4. 全部本地命令与退出码（0/1/2）逐条回归验证过。

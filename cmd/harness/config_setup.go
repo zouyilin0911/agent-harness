@@ -1,0 +1,94 @@
+package main
+
+import (
+	"github.com/zouyilin0911/ai_agent/internal/config"
+)
+
+// loadConfig 合并三层配置：config.json → 环境变量 → 显式 flag。
+// 只有显式给的 flag 才覆盖（0 值也要能覆盖，所以用 explicit 判断而不是判零）。
+func loadConfig(o options, explicit map[string]bool) (config.Config, error) {
+	loaded, err := config.Load(o.configPath)
+	if err != nil {
+		return config.Config{}, err
+	}
+	cfg := config.ApplyEnv(*loaded)
+
+	override := config.Config{}
+	if explicit["model"] {
+		override.LLM.Model = o.modelOverride
+	}
+	if explicit["max-steps"] {
+		override.Harness.MaxSteps = o.maxSteps
+	}
+	if explicit["max-tokens"] {
+		override.Harness.MaxTokens = o.maxTokens
+	}
+	if explicit["context-limit"] {
+		override.Harness.ContextLimit = o.contextLimit
+	}
+	if explicit["compact-tokens"] {
+		override.Harness.CompactAtTokens = o.compactTokens
+	}
+	if explicit["tool-result-chars"] {
+		override.Harness.ToolResultChars = o.toolResultLen
+	}
+	if explicit["web-search"] {
+		override.LLM.WebSearch = o.webSearch
+	}
+	if explicit["data-dir"] {
+		override.Harness.DataDir = o.dataDir
+	}
+	if explicit["memory-dir"] {
+		override.Harness.MemoryDir = o.memoryDir
+	}
+	if explicit["memory-budget"] {
+		override.Harness.MemoryBudgetChars = o.memoryBudget
+	}
+	if explicit["skills-dir"] {
+		override.Harness.SkillsDir = o.skillsDir
+	}
+	if explicit["skills-home"] {
+		override.Harness.SkillsHome = o.skillsHome
+	}
+	if explicit["mcp-dir"] {
+		override.Harness.MCPDir = o.mcpDir
+	}
+	if explicit["mcp-home"] {
+		override.Harness.MCPHome = o.mcpHome
+	}
+	return config.Merge(cfg, override), nil
+}
+
+// settings 是配置里与本次运行相关的标量；flag 没显式给时以它为准。
+type settings struct {
+	maxSteps      int
+	maxTokens     int
+	contextLimit  int
+	compactTokens int
+	toolResultLen int
+	memoryBudget  int
+
+	dataDir    string
+	memoryDir  string
+	skillsDir  string
+	skillsHome string
+	mcpDir     string
+	mcpHome    string
+}
+
+func settingsFrom(cfg config.Config) settings {
+	return settings{
+		maxSteps:      cfg.Harness.MaxSteps,
+		maxTokens:     cfg.Harness.MaxTokens,
+		contextLimit:  cfg.Harness.ContextLimit,
+		compactTokens: cfg.Harness.CompactAtTokens,
+		toolResultLen: cfg.Harness.ToolResultChars,
+		memoryBudget:  cfg.Harness.MemoryBudgetChars,
+		dataDir:       cfg.Harness.DataDir,
+		memoryDir:     cfg.Harness.MemoryDir,
+		skillsDir:     cfg.Harness.SkillsDir,
+		skillsHome:    cfg.Harness.SkillsHome,
+		mcpDir:        cfg.Harness.MCPDir,
+		mcpHome:       cfg.Harness.MCPHome,
+	}
+}
