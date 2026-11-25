@@ -16,7 +16,7 @@ func TestRunInteractive(t *testing.T) {
 		return "echo:" + line, nil
 	}
 
-	err := runInteractive(context.Background(), turn, strings.NewReader(in), &out, "/work", "fake")
+	err := runInteractive(context.Background(), turn, strings.NewReader(in), &out, "/work", "fake", nil)
 	if err != nil {
 		t.Fatalf("runInteractive: %v", err)
 	}
@@ -35,7 +35,7 @@ func TestRunInteractive(t *testing.T) {
 func TestRunInteractiveEmptyTurnOutput(t *testing.T) {
 	var out strings.Builder
 	turn := func(_ context.Context, _ string) (string, error) { return "", nil }
-	if err := runInteractive(context.Background(), turn, strings.NewReader("x\n/quit\n"), &out, "/w", "m"); err != nil {
+	if err := runInteractive(context.Background(), turn, strings.NewReader("x\n/quit\n"), &out, "/w", "m", nil); err != nil {
 		t.Fatalf("runInteractive: %v", err)
 	}
 	if !strings.Contains(out.String(), "(no output)") {
@@ -52,7 +52,7 @@ func TestRunInteractiveExitConfirm(t *testing.T) {
 		calls = append(calls, line)
 		return "echo:" + line, nil
 	}
-	if err := runInteractive(context.Background(), turn, strings.NewReader(in), &out, "/w", "m"); err != nil {
+	if err := runInteractive(context.Background(), turn, strings.NewReader(in), &out, "/w", "m", nil); err != nil {
 		t.Fatalf("runInteractive: %v", err)
 	}
 	if len(calls) != 2 {

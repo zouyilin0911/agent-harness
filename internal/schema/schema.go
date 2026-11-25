@@ -143,6 +143,9 @@ const (
 	// KindMemoryCompacted 表示历史被压缩（窗口切分 + 摘要），用于观测压缩前后的 token。
 	KindMemoryCompacted EventKind = "memory.compacted"
 
+	// KindApprovalDecision 表示一次授权决策（策略 / 已授权 / 自动 / 人工）。
+	KindApprovalDecision EventKind = "approval.decision"
+
 	KindTaskReady     EventKind = "task.ready"
 	KindTaskStarted   EventKind = "task.started"
 	KindTaskFinished  EventKind = "task.finished"

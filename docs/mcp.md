@@ -83,4 +83,5 @@ Close(): 关 stdin → 等 2s → 强杀
 - 远程传输（Streamable HTTP / SSE）与会话恢复；
 - MCP resources / prompts / sampling（当前只用 `tools/*`）；
 - 每个服务器的工具白名单与 policy 分层（现在全量注册）；
+  MCP 工具调用尚未接入授权链（`internal/tools/auth.go`），见 TODO #12 d；
 - 服务器进程的资源限制（内存 / CPU），需要沙箱化时再补。

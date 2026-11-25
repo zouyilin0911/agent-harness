@@ -48,6 +48,16 @@ type callLogRecord struct {
 	Dropped         int             `json:"dropped,omitempty"`
 	TokensBefore    int             `json:"tokens_before,omitempty"`
 	TokensAfter     int             `json:"tokens_after,omitempty"`
+	// 授权决策（approval.decision）专用字段。
+	Category  string   `json:"category,omitempty"`
+	Level     string   `json:"level,omitempty"`
+	Scope     string   `json:"scope,omitempty"`
+	Targets   []string `json:"targets,omitempty"`
+	Summary   string   `json:"summary,omitempty"`
+	Allow     *bool    `json:"allow,omitempty"`
+	Grant     string   `json:"grant,omitempty"`
+	DecidedBy string   `json:"decided_by,omitempty"`
+	Reason    string   `json:"reason,omitempty"`
 }
 
 // NewCallLogSink 打开（必要时创建）调用日志文件。
@@ -70,10 +80,11 @@ func NewCallLogSink(path string) (*CallLogSink, error) {
 // Path 返回落盘路径。
 func (s *CallLogSink) Path() string { return s.path }
 
-// Emit 只处理 llm.* / tool.* / memory.compacted 四类事件，其余直接忽略。
+// Emit 只处理 llm.* / tool.* / memory.compacted / approval.decision，其余直接忽略。
 func (s *CallLogSink) Emit(ev schema.Event) error {
 	switch ev.Kind {
-	case schema.KindLLMRequest, schema.KindLLMResponse, schema.KindToolCall, schema.KindToolResult, schema.KindMemoryCompacted:
+	case schema.KindLLMRequest, schema.KindLLMResponse, schema.KindToolCall, schema.KindToolResult,
+		schema.KindMemoryCompacted, schema.KindApprovalDecision:
 	default:
 		return nil
 	}
@@ -92,6 +103,15 @@ func (s *CallLogSink) Emit(ev schema.Event) error {
 		Dropped         int             `json:"dropped"`
 		TokensBefore    int             `json:"tokens_before"`
 		TokensAfter     int             `json:"tokens_after"`
+		Category        string          `json:"category"`
+		Level           string          `json:"level"`
+		Scope           string          `json:"scope"`
+		Targets         []string        `json:"targets"`
+		Summary         string          `json:"summary"`
+		Allow           *bool           `json:"allow"`
+		Grant           string          `json:"grant"`
+		DecidedBy       string          `json:"decided_by"`
+		Reason          string          `json:"reason"`
 	}
 	if len(ev.Data) > 0 {
 		if err := json.Unmarshal(ev.Data, &data); err != nil {
@@ -116,6 +136,15 @@ func (s *CallLogSink) Emit(ev schema.Event) error {
 		Dropped:         data.Dropped,
 		TokensBefore:    data.TokensBefore,
 		TokensAfter:     data.TokensAfter,
+		Category:        data.Category,
+		Level:           data.Level,
+		Scope:           data.Scope,
+		Targets:         data.Targets,
+		Summary:         data.Summary,
+		Allow:           data.Allow,
+		Grant:           data.Grant,
+		DecidedBy:       data.DecidedBy,
+		Reason:          data.Reason,
 	}
 	if data.Usage != nil && data.Usage.CachedTokens > 0 {
 		record.CacheHitPercent = math.Round(data.Usage.CacheHitRate()*1000) / 10

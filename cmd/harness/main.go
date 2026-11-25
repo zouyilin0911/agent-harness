@@ -36,46 +36,49 @@ func main() {
 
 func run() int {
 	var (
-		task          string
-		fake          bool
-		workDir       string
-		dataDir       string
-		memoryDir     string
-		memoryBudget  int
-		reindex       bool
-		recall        string
-		skillsDir     string
-		skillsHome    string
-		skillsInstall string
-		skillsRemove  string
-		skillsStatus  string
-		skillsSmoke   string
-		skillsList    bool
-		skillsForce   bool
-		mcpDir        string
-		mcpHome       string
-		mcpInstall    string
-		mcpAdd        string
-		mcpRemove     string
-		mcpList       bool
-		mcpTest       bool
-		mcpForce      bool
-		configPath    string
-		envFile       string
-		modelOverride string
-		learn         bool
-		dagDemo       bool
-		dag           bool
-		interactive   bool
-		maxParallel   int
-		maxSteps      int
-		maxTokens     int
-		contextLimit  int
-		compactTokens int
-		toolResultLen int
-		webSearch     string
-		colorMode     string
-		verbose       bool
+		task            string
+		fake            bool
+		workDir         string
+		dataDir         string
+		memoryDir       string
+		memoryBudget    int
+		reindex         bool
+		recall          string
+		skillsDir       string
+		skillsHome      string
+		skillsInstall   string
+		skillsRemove    string
+		skillsStatus    string
+		skillsSmoke     string
+		skillsList      bool
+		skillsForce     bool
+		mcpDir          string
+		mcpHome         string
+		mcpInstall      string
+		mcpAdd          string
+		mcpRemove       string
+		mcpList         bool
+		mcpTest         bool
+		mcpForce        bool
+		autoApprove     bool
+		approvalsList   bool
+		approvalsRevoke string
+		configPath      string
+		envFile         string
+		modelOverride   string
+		learn           bool
+		dagDemo         bool
+		dag             bool
+		interactive     bool
+		maxParallel     int
+		maxSteps        int
+		maxTokens       int
+		contextLimit    int
+		compactTokens   int
+		toolResultLen   int
+		webSearch       string
+		colorMode       string
+		verbose         bool
 	)
 	flag.StringVar(&task, "task", "", "required task description")
 	flag.BoolVar(&fake, "fake", false, "use the offline fake provider")
@@ -101,6 +104,9 @@ func run() int {
 	flag.BoolVar(&mcpList, "mcp-list", false, "list configured mcp servers, then exit")
 	flag.BoolVar(&mcpTest, "mcp-test", false, "connect to every mcp server and print its tools, then exit")
 	flag.BoolVar(&mcpForce, "mcp-force", false, "overwrite an existing mcp server when installing")
+	flag.BoolVar(&autoApprove, "auto", false, "auto-approve low-risk reversible actions (workspace writes); deletes/exec/software-dir writes still ask")
+	flag.BoolVar(&approvalsList, "approvals-list", false, "list granted approvals (session + persisted), then exit")
+	flag.StringVar(&approvalsRevoke, "approvals-revoke", "", "revoke approvals by key, tool name or target path, then exit")
 	flag.StringVar(&configPath, "config", "", "path to config.json")
 	flag.StringVar(&envFile, "env-file", "", "extra dotenv file to read the API key from")
 	flag.StringVar(&modelOverride, "model", "", "override the configured model")
@@ -200,7 +206,8 @@ func run() int {
 
 	if strings.TrimSpace(task) == "" && !interactive && !dagDemo && !reindex && recall == "" &&
 		!skillsList && skillsInstall == "" && skillsRemove == "" &&
-		!mcpList && !mcpTest && mcpInstall == "" && mcpAdd == "" && mcpRemove == "" {
+		!mcpList && !mcpTest && mcpInstall == "" && mcpAdd == "" && mcpRemove == "" &&
+		!approvalsList && approvalsRevoke == "" {
 		fmt.Fprintln(os.Stderr, "task is required (or use -interactive / -i; skill management: -skills-install / -skills-list; mcp: -mcp-add / -mcp-list / -mcp-test)")
 		return 1
 	}
@@ -239,6 +246,15 @@ func run() int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "invalid mcp-home: %v\n", err)
 		return 1
+	}
+	resolvedApprovalsPath, err := resolveApprovalsPath()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid approvals path: %v\n", err)
+		return 1
+	}
+
+	if approvalsList || approvalsRevoke != "" {
+		return runApprovalsCommand(approvalsList, approvalsRevoke, resolvedApprovalsPath)
 	}
 
 	// MCP 管理同样是纯本地动作：不拉起 LLM、事件总线或记忆索引。
@@ -344,6 +360,34 @@ func run() int {
 
 	ctx, stop := signal.NotifyContext(logCtx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// 授权链：策略 → 已授权（会话/持久）→ 自动（-auto）→ 人工确认。
+	// 工具只调用 tools.authorize，不关心决策来自哪一环；每次决策都进 calls.jsonl。
+	grants, err := tools.OpenGrantStore(resolvedApprovalsPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "init approvals failed: %v\n", err)
+		return 1
+	}
+	authEngine := &tools.Engine{
+		Grants: grants,
+		Auto:   autoApprove,
+		Audit: func(ev tools.AuditEvent) {
+			reason := ""
+			if ev.Reason != "" {
+				reason = " reason=" + ev.Reason
+			}
+			logx.Infof(logCtx, "approval: tool=%s category=%s level=%s scope=%s allow=%t by=%s grant=%s%s",
+				ev.Tool, ev.Category, ev.Level, ev.Scope, ev.Allow, ev.DecidedBy, ev.Grant, reason)
+			_ = bus.Emit(schema.Event{
+				RunID:   runID,
+				AgentID: "main",
+				Kind:    schema.KindApprovalDecision,
+				Data:    schema.MarshalData(ev),
+			})
+		},
+	}
+	ctx = tools.WithAuthorizer(ctx, authEngine)
+	logx.Infof(logCtx, "approvals: store=%s auto=%t", grants.Path(), autoApprove)
 	if dagDemo {
 		if err := runDAGDemo(ctx, bus, runID, maxParallel); err != nil {
 			logx.Errorf(logCtx, "dag demo failed: %v", err)
@@ -635,7 +679,7 @@ func run() int {
 			footer := fmt.Sprintf("\n[context %d/%d tokens (%.1f%%) | cumulative %d]",
 				result.ContextTokens, result.ContextLimit, result.ContextPercent(), result.Usage.TotalTokens)
 			return strings.TrimRight(result.Output, "\n") + footer, nil
-		}, os.Stdin, os.Stdout, resolvedWorkDir, model)
+		}, os.Stdin, os.Stdout, resolvedWorkDir, model, authEngine)
 		if err != nil {
 			logx.Errorf(logCtx, "interactive failed: %v", err)
 			fmt.Fprintf(os.Stderr, "interactive failed: %v\n", err)

@@ -143,6 +143,9 @@ export LLM_MODEL=deepseek-chat
 | `-mcp-test` | false | 真的拉起每个服务器并列出工具，完成后退出 |
 | `-mcp-remove` | 空 | 按名字卸载 MCP 服务器，完成后退出 |
 | `-mcp-force` | false | 安装时覆盖同名服务器 |
+| `-auto` | false | 自动放行低风险可回滚动作；删除 / 执行 / 写软件目录仍需确认 |
+| `-approvals-list` | false | 列出已授予的授权（会话 + 持久），完成后退出 |
+| `-approvals-revoke` | 空 | 按 key / 工具名 / 目标路径撤销授权，完成后退出 |
 | `-verbose` | false | 每步事件摘要打到 stderr |
 | `-color` | `auto` | 终端颜色：`auto`（按 TTY / NO_COLOR）/ `always` / `never` |
 
@@ -305,12 +308,20 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
   | 数据目录（日志 / 事件） | 只读 | 不让 agent 篡改自己的审计轨迹 |
 
   范围外的路径一律拒绝，错误信息里会列出当前可用目录。
-- **删除需要人工确认**：`delete_file` 只允许删放行目录内的文件 / 空目录，拒绝 symlink 与递归删除；
-  交互模式里弹 `delete xxx? [y/N]`，非交互 run 没有确认通道，**一律拒绝**（fail closed）。
-  被拒绝过的路径在**整个会话内持续有效**：agent 再请求时直接挡掉且不再弹确认，
-  不会每轮拿同一个文件来烦用户；只有用户自己明确再次提到该路径才恢复询问。
+- **授权链**（`internal/tools/auth.go`）：有副作用的动作统一走
+  `策略 → 已授权 → 自动（`-auto`）→ 人工确认`，工具只调 `authorize`，不自己拼提示语。
+  - **风险校验**先决定"能不能做"：越界 / symlink / 写只读目录 → 直接拒绝；
+    覆盖、移动、删除、执行自写程序、写软件目录 → 标记风险等级交给授权层。
+  - 交互确认支持四档：`y` 只这次、`s` 本会话、`a` 永久（写入 `~/.ai_agent/approvals.json`，30 天过期）、其它一律拒绝；
+    持久授权用 `-approvals-list` / `-approvals-revoke <key|tool|target>` 管理。
+  - **`-auto` 的边界**：只放行低风险，以及"中风险 + 工作区内 + 可回滚"的动作；
+    删除、执行、写软件目录仍然要人点头；非交互且没开 `-auto` 时**一律拒绝**（fail closed）。
+  - 被拒绝过的路径在**整个会话内持续有效**：agent 再请求时直接挡掉且不再弹确认，
+    不会每轮拿同一个文件来烦用户；只有用户自己明确再次提到该路径才恢复询问。
+  - 每次决策写 `calls.jsonl`（`kind: approval.decision`，含 tool / category / level / scope /
+    targets / allow / grant / decided_by），可按 run 复盘"谁批的、批了什么"。
 - **运行 agent 自己写出的程序需要确认**：本轮经 `write_file` 写出的文件，若被执行命令引用
-  （`go run wxcheck/main.go`、`go run ./wxcheck` 等），会弹 `execute self-written program: ...? [y/N]`；
+  （`go run wxcheck/main.go`、`go run ./wxcheck` 等），走同一条授权链（`category=exec`）；
   非交互 run 没有确认通道时一律拒绝。拒绝后同轮不再重试，下一轮需重新写出并重新确认。
 - `zlog.Fatal` 在整个 harness 内禁用（它会 `os.Exit(1)`）。
 

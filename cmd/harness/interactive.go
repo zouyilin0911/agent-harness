@@ -14,40 +14,58 @@ import (
 const interactiveHelp = `commands:
   /help          show this help
   /exit, /quit   quit the session
-anything else is sent to the agent as a task. conversation history is kept for the whole session.`
+anything else is sent to the agent as a task. conversation history is kept for the whole session.
+
+confirmation prompts: y = this once · s = this session · a = always (stored in approvals.json) · anything else denies`
 
 // turnFunc 执行一轮对话：输入一行文本，返回 agent 的输出（或错误）。
 type turnFunc func(ctx context.Context, line string) (string, error)
 
-// approvalFunc 向用户确认一次危险操作，返回是否允许。
-type approvalFunc func(prompt string) bool
+// authorizationFunc 向用户确认一次有副作用的动作，返回授权决策。
+type authorizationFunc func(req tools.Request) tools.Decision
 
-// confirmApproval 复用 REPL 的同一个 scanner 读确认，避免两个 reader 争抢 stdin。
-func confirmApproval(scanner *bufio.Scanner, stdout io.Writer) approvalFunc {
-	return func(prompt string) bool {
-		fmt.Fprintf(stdout, "%s [y/N] ", termio.Warn(prompt))
+// confirmAuthorization 复用 REPL 的同一个 scanner 读确认，避免两个 reader 争抢 stdin。
+// 支持四档回答：y 只放行这一次，s 本次会话放行，a 持久放行（写入 approvals.json），其它一律拒绝。
+func confirmAuthorization(scanner *bufio.Scanner, stdout io.Writer) authorizationFunc {
+	return func(req tools.Request) tools.Decision {
+		fmt.Fprint(stdout, termio.Warn(req.PromptText()))
+		for _, detail := range req.Details {
+			fmt.Fprintf(stdout, "\n  %s", termio.Dim(detail))
+		}
+		fmt.Fprint(stdout, " [y/N/s=session/a=always] ")
 		if !scanner.Scan() {
 			// EOF 视为拒绝（危险操作不应在管道场景下默认放行）。
 			fmt.Fprintln(stdout, "denied (no input)")
-			return false
+			return tools.Decision{Allow: false, Reason: "no input", DecidedBy: "human"}
 		}
-		ans := strings.ToLower(strings.TrimSpace(scanner.Text()))
-		ok := ans == "y" || ans == "yes"
-		if !ok {
+		switch strings.ToLower(strings.TrimSpace(scanner.Text())) {
+		case "y", "yes":
+			return tools.Decision{Allow: true, Grant: tools.GrantOnce, DecidedBy: "human"}
+		case "s", "session":
+			return tools.Decision{Allow: true, Grant: tools.GrantSession, DecidedBy: "human", Reason: "granted for this session"}
+		case "a", "always":
+			return tools.Decision{Allow: true, Grant: tools.GrantAlways, DecidedBy: "human", Reason: "granted persistently"}
+		default:
 			fmt.Fprintln(stdout, termio.Error("denied"))
+			return tools.Decision{Allow: false, Reason: "declined by user", DecidedBy: "human"}
 		}
-		return ok
 	}
 }
 
 // runInteractive 运行交互式对话循环。stdin 一行一行读，stdout 输出结果。
 // 历史由调用方（engine 的 memory）维护，这里只负责读写循环。
-func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout io.Writer, workDir, model string) error {
+// auth 提供授权链（策略 / 已授权 / 自动 / 人工）；nil 时只保留人工确认。
+func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout io.Writer, workDir, model string, auth *tools.Engine) error {
+	if auth == nil {
+		auth = &tools.Engine{}
+	}
+
 	fmt.Fprintf(stdout, "interactive agent (workdir=%s model=%s)\n", workDir, model)
 	fmt.Fprintln(stdout, interactiveHelp)
 
 	scanner := bufio.NewScanner(stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	ask := confirmAuthorization(scanner, stdout)
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -76,8 +94,8 @@ func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout 
 		}
 
 		// 危险操作（如 delete_file）走同一个 scanner 做人工确认；
-		// 非交互 run 不调用本函数，因此没有 Approver，默认拒绝。
-		turnCtx := tools.WithApprover(ctx, tools.Approver(confirmApproval(scanner, stdout)))
+		// 授权链在引擎里（策略 / 已授权 / 自动），这里只提供"问人"这一环。
+		turnCtx := tools.WithAuthorizer(ctx, auth.WithAsk(ask))
 		out, err := turn(turnCtx, line)
 		if err != nil {
 			fmt.Fprintf(stdout, "error: %v\n", termio.Error(err.Error()))

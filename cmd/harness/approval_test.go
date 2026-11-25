@@ -41,7 +41,7 @@ func TestInteractiveDeleteApproval(t *testing.T) {
 				res := deleteTool.Execute(ctx, map[string]any{"path": "victim.txt"})
 				return res.Content, nil
 			}
-			if err := runInteractive(context.Background(), turn, strings.NewReader(in), &out, root, "test"); err != nil {
+			if err := runInteractive(context.Background(), turn, strings.NewReader(in), &out, root, "test", nil); err != nil {
 				t.Fatal(err)
 			}
 			_, statErr := os.Stat(target)
@@ -52,9 +52,47 @@ func TestInteractiveDeleteApproval(t *testing.T) {
 			} else if statErr != nil {
 				t.Fatalf("file should survive denial, stat err=%v", statErr)
 			}
-			if !strings.Contains(out.String(), "[y/N]") {
+			if !strings.Contains(out.String(), "[y/N") {
 				t.Fatalf("missing approval prompt:\n%s", out.String())
 			}
 		})
+	}
+}
+
+// 交互里回答 a（always）应该把授权写进 approvals.json，并且当次就生效。
+func TestInteractiveAlwaysGrantPersists(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "victim.txt")
+	if err := os.WriteFile(target, []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	approvals := filepath.Join(t.TempDir(), "approvals.json")
+	store, err := tools.OpenGrantStore(approvals)
+	if err != nil {
+		t.Fatalf("OpenGrantStore: %v", err)
+	}
+	reg := tools.NewRegistry()
+	reg.MustRegister(tools.NewBuiltinSet(root, nil)...)
+	deleteTool, _ := reg.Get("delete_file")
+
+	var out strings.Builder
+	turn := func(ctx context.Context, line string) (string, error) {
+		res := deleteTool.Execute(ctx, map[string]any{"path": "victim.txt"})
+		return res.Content, nil
+	}
+	auth := &tools.Engine{Grants: store}
+	in := "delete\na\n/exit\ny\n"
+	if err := runInteractive(context.Background(), turn, strings.NewReader(in), &out, root, "test", auth); err != nil {
+		t.Fatalf("runInteractive: %v", err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("file should be deleted after 'always' grant, stat err=%v", err)
+	}
+	entries := store.List()
+	if len(entries) != 1 || entries[0].Grant != tools.GrantAlways {
+		t.Fatalf("approvals = %+v, want one always grant", entries)
+	}
+	if _, err := os.Stat(approvals); err != nil {
+		t.Fatalf("approvals file not written: %v", err)
 	}
 }

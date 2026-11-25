@@ -106,7 +106,7 @@ func NewBuiltinSetWithScopes(workDir string, extra []Scope, runner sandbox.Runne
 		newListDirToolWithScopes(scopes),
 		newRenameFileToolWithScopes(scopes),
 		newDeleteFileToolWithScopes(scopes),
-		newExecTool(runner, state),
+		newExecToolWithScope(runner, state, scopes.Primary().Label),
 		newFinishTool(),
 	}
 }
@@ -219,11 +219,15 @@ func (t *writeFileTool) Execute(ctx context.Context, args map[string]any) Result
 	if scope.Sensitive {
 		if _, statErr := os.Lstat(full); statErr == nil {
 			// 覆盖软件目录里的既有文件算敏感操作：新增文件放行，改已有的要点头。
-			if !Confirm(ctx, fmt.Sprintf("overwrite existing file %s in %s?", path, scope.Label)) {
+			assessment := assessFileAction("write_file", scope, CategoryOverwrite,
+				[]string{full}, true, fmt.Sprintf("overwrite existing file %s in %s?", path, scope.Label))
+			decision := authorize(ctx, NewRequest(assessment, assessment.Risk.Summary,
+				"scope: "+scope.Dir, "reversible: yes (overwrite)"))
+			if !decision.Allow {
 				return Result{
-					Content: fmt.Sprintf("write canceled: overwriting %s in %s requires human confirmation and none was granted. The file was NOT modified. Create a new file instead, or ask the user.", path, scope.Label),
+					Content: fmt.Sprintf("write canceled: overwriting %s in %s requires human confirmation (%s). The file was NOT modified. Create a new file instead, or ask the user.", path, scope.Label, decision.Reason),
 					IsError: true,
-					Data:    map[string]any{"declined": true, "scope": scope.Label, "path": full},
+					Data:    map[string]any{"declined": true, "scope": scope.Label, "path": full, "decided_by": decision.DecidedBy},
 				}
 			}
 		} else if !os.IsNotExist(statErr) {
@@ -352,12 +356,21 @@ func (t *renameFileTool) Execute(ctx context.Context, args map[string]any) Resul
 			return Result{Content: fmt.Sprintf("rename rejected: %s directory %s is read-only", scope.Label, scope.Dir), IsError: true}
 		}
 	}
-	if (fromScope.Sensitive || toScope.Sensitive) &&
-		!Confirm(ctx, fmt.Sprintf("move %s -> %s in %s?", from, to, toScope.Label)) {
-		return Result{
-			Content: fmt.Sprintf("rename canceled: moving files in %s requires human confirmation and none was granted. Nothing was moved.", toScope.Label),
-			IsError: true,
-			Data:    map[string]any{"declined": true, "scope": toScope.Label},
+	// 移动涉及两端：取更严的那个 scope 的判定。
+	assessment := combineAssessments(
+		assessFileAction("rename_file", fromScope, CategoryMove, []string{fromPath}, true, ""),
+		assessFileAction("rename_file", toScope, CategoryMove, []string{toPath}, true, ""),
+	)
+	if assessment.NeedsApproval() {
+		summary := fmt.Sprintf("move %s -> %s in %s?", from, to, toScope.Label)
+		decision := authorize(ctx, NewRequest(assessment, summary,
+			"from: "+fromPath, "to: "+toPath, "reversible: yes (rename)"))
+		if !decision.Allow {
+			return Result{
+				Content: fmt.Sprintf("rename canceled: moving files in %s requires human confirmation (%s). Nothing was moved.", toScope.Label, decision.Reason),
+				IsError: true,
+				Data:    map[string]any{"declined": true, "scope": toScope.Label, "decided_by": decision.DecidedBy},
+			}
 		}
 	}
 	toInfo, toStatErr := os.Lstat(toPath)
@@ -487,8 +500,10 @@ func (t *deleteFileTool) Execute(ctx context.Context, args map[string]any) Resul
 	}
 
 	// 先把所有路径解析并校验完，确认前不做任何删除，避免删一半被拒。
+	// 同时把每个路径的 scope 汇总成一次风险判定（取更严的那个）。
 	resolved := make([]string, 0, len(rawPaths))
-	for _, p := range rawPaths {
+	var assessment Assessment
+	for i, p := range rawPaths {
 		full, scope, err := t.scopes.Resolve(p)
 		if err != nil {
 			return Result{Content: err.Error(), IsError: true}
@@ -504,6 +519,12 @@ func (t *deleteFileTool) Execute(ctx context.Context, args map[string]any) Resul
 			return Result{Content: fmt.Sprintf("refusing to delete symlink %q", p), IsError: true}
 		}
 		resolved = append(resolved, full)
+		current := assessFileAction("delete_file", scope, CategoryDelete, []string{full}, false, "")
+		if i == 0 {
+			assessment = current
+		} else {
+			assessment = combineAssessments(assessment, current)
+		}
 	}
 
 	// 本轮已拒绝过的路径直接挡掉，不再弹确认——避免 agent 反复试探用户。
@@ -516,19 +537,25 @@ func (t *deleteFileTool) Execute(ctx context.Context, args map[string]any) Resul
 	}
 
 	prompt := "delete " + strings.Join(rawPaths, ", ") + "?"
-	// 只有"确实弹了确认且用户拒绝"才记入本轮黑名单；无 Approver 的默认拒绝
+	decision := authorize(ctx, NewRequest(assessment, prompt,
+		"scope: "+assessment.Risk.Scope, "reversible: no (delete)"))
+	// 只有"确实弹了确认且用户拒绝"才记入本轮黑名单；没有确认通道时的默认拒绝
 	// 不代表用户表态，不能挡住后续交互轮里真正的人工确认。
-	hasApprover := ApproverFrom(ctx) != nil
-	if !Confirm(ctx, prompt) {
-		if hasApprover {
+	hasChannel := approvalChannel(ctx)
+	if !decision.Allow {
+		if hasChannel && decision.DecidedBy == "human" {
 			t.markDeclined(resolved)
 			return Result{
 				Content: "delete canceled: human confirmation required but not granted. The file was NOT deleted. Do NOT retry this turn; mention the remaining path in your final summary and let the user decide.",
 				IsError: true,
-				Data:    map[string]any{"declined": true, "paths": rawPaths},
+				Data:    map[string]any{"declined": true, "paths": rawPaths, "decided_by": decision.DecidedBy},
 			}
 		}
-		return Result{Content: "delete canceled: human confirmation required but not granted (interactive mode with y/N is required)", IsError: true}
+		return Result{
+			Content: fmt.Sprintf("delete canceled: human confirmation required but not granted (%s) (interactive mode with y/N is required)", decision.Reason),
+			IsError: true,
+			Data:    map[string]any{"decided_by": decision.DecidedBy},
+		}
 	}
 
 	var deleted []string
@@ -551,10 +578,19 @@ func (t *deleteFileTool) Execute(ctx context.Context, args map[string]any) Resul
 type execTool struct {
 	runner sandbox.Runner
 	state  *turnState
+	// scope 是主工作区的 label，用于风险判定与授权申请。
+	scope string
 }
 
 func newExecTool(runner sandbox.Runner, state *turnState) Tool {
-	return &execTool{runner: runner, state: state}
+	return &execTool{runner: runner, state: state, scope: ScopeWorkspace}
+}
+
+func newExecToolWithScope(runner sandbox.Runner, state *turnState, scope string) Tool {
+	if strings.TrimSpace(scope) == "" {
+		scope = ScopeWorkspace
+	}
+	return &execTool{runner: runner, state: state, scope: scope}
 }
 
 func (t *execTool) Reset() {
@@ -589,21 +625,22 @@ func (t *execTool) Execute(ctx context.Context, args map[string]any) Result {
 					Data:    map[string]any{"declined": true, "self_written": hits},
 				}
 			}
-			hasApprover := ApproverFrom(ctx) != nil
-			if !hasApprover {
+			if !approvalChannel(ctx) {
 				return Result{
 					Content: fmt.Sprintf("exec blocked: command %q runs a program the agent wrote this turn (%s), but no approver is configured. Non-interactive runs must not execute self-written programs.", command, strings.Join(hits, ", ")),
 					IsError: true,
 					Data:    map[string]any{"self_written": hits},
 				}
 			}
-			prompt := "execute self-written program: " + command + "?"
-			if !Confirm(ctx, prompt) {
+			assessment := assessExec(t.scope, command)
+			decision := authorize(ctx, NewRequest(assessment, assessment.Risk.Summary,
+				"written this turn: "+strings.Join(hits, ", "), "reversible: no (exec)"))
+			if !decision.Allow {
 				t.state.markDeclinedExec(command)
 				return Result{
-					Content: "exec canceled: the user declined to run this self-written program. The program was NOT executed. Do NOT retry this turn; report what was created and let the user decide.",
+					Content: "exec canceled: the user declined to run this self-written program (" + decision.Reason + "). The program was NOT executed. Do NOT retry this turn; report what was created and let the user decide.",
 					IsError: true,
-					Data:    map[string]any{"declined": true, "self_written": hits},
+					Data:    map[string]any{"declined": true, "self_written": hits, "decided_by": decision.DecidedBy},
 				}
 			}
 		}

@@ -1,8 +1,16 @@
 # TODO / 待办清单
 
-> 最后更新 2026-11-24。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项（另有「P1 缓存治理」一节
+> 最后更新 2026-11-25。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项（另有「P1 缓存治理」一节
 > 记录缓存命中率的剩余步骤），P2 是代码审查 backlog。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成。
+
+## 本轮完成（2026-11-25）
+
+- [x] **#11 风险校验**：三态判定（safe / needs-approval / denied）+ `Risk` 结构化；
+  delete / write / rename / exec 全部改为"先校验再授权"。
+- [x] **#12 授权抽离（a/b/c）**：`Authorizer` + 结构化 `Request/Decision`；决策链
+  策略 → 已授权 → `-auto` → 人工；交互 `y/s/a` 三档；持久授权 `~/.ai_agent/approvals.json`
+  与 `-approvals-list` / `-approvals-revoke`；每次决策写 `calls.jsonl`。
 
 ## 本轮完成（2026-11-24）
 
@@ -142,48 +150,30 @@
   `tool`、`is_error`、`clipped`、`output_bytes`、`dropped`/`tokens_before`/`tokens_after`（压缩）。
 - 与 #2 联动仍待做：交互模式下用彩色在终端实时展示这两类调用（工具=青色、LLM=蓝）。
 
-### [ ] 11. 沙箱风险校验：把"能不能做"和"要不要问"分开
-- **现状**：硬拒绝散在三个地方——`tools.Scopes.Resolve`（出允许目录 / symlink 逃逸）、
-  `delete_file`（拒 symlink、拒非空目录）、`write_file`（拒写穿 symlink、拒写只读 scope）；
-  "要不要问"则由各工具自己拼提示语调 `tools.Confirm`。两件事混在工具逻辑里。
-- **问题**：新增一个工具就得重抄一遍路径校验；策略想按"风险档"决策时拿不到结构化信息；
-  同一个动作在不同工具里叫法不同（删除/移动/覆盖/执行），无法统一审计。
-- **目标**：一次 `Check(ctx, action) (Risk, error)`，三态输出——
-  `denied`（硬拒绝，直接报错）/ `needs-approval`（有副作用，交由 #12 决策）/ `safe`（只读或无副作用，直接执行）。
-  `Risk` 至少包含：`Level`（low / medium / high）、`Category`（delete / overwrite / move / exec /
-  write-outside-workspace / network / mcp-call）、`Targets`、`Scope`（workspace / skills / memory / data）、
-  `Reversible`（能否回滚）。
-- **校验项**：出允许目录、symlink、递归删除、写只读 scope（以上 denied）；
-  覆盖既有文件、移动、执行本轮写出的程序、写软件运行目录、MCP 工具调用（以上 needs-approval）。
-  `exec` 目前只有白名单 + 元字符 + 超时，需补一层"命令涉及的路径"粗粒度 scope 校验。
-- **验收**：每个工具一张决策表单测（safe / needs-approval / denied 三态），新增工具必须经过同一个 `Check`。
+### [x] 11. 沙箱风险校验：把"能不能做"和"要不要问"分开
+- **已落地**（2026-11-25，`internal/tools/risk.go`）：
+  - `assessFileAction` 统一产出 `Risk`（level / category / scope / targets / reversible）与三态
+    `VerdictSafe / VerdictNeedsApproval / VerdictDenied`；`assessExec` 覆盖自写程序执行。
+  - 工作区：写/移动 = safe，删除 = needs-approval（medium，不可回滚）；
+    技能/记忆目录 = needs-approval（high，覆盖/移动归一成 `write-software`）；日志数据目录 = denied。
+  - `delete_file` / `write_file` / `rename_file` / `exec` 都已改为「先校验、再授权」，
+    多路径 / rename 两端用 `combineAssessments` 取更严的判定。
+- **未做**：`exec` 命令涉及的路径粗粒度 scope 校验（现在只判"是否执行本轮写出的程序"）；
+  MCP 工具调用尚未归入同一套 `Check`（见 #12 d）。
 
-### [ ] 12. 申请授权：抽离 Authorizer，为自动授权铺路
-- **现状**：`internal/tools/approval.go` 只有一个 `Approver func(prompt string) bool` + `Confirm`（无回调即拒绝，
-  fail closed）。调用点：`delete_file` 全部删除、`write_file` 覆盖敏感目录既有文件、
-  `rename_file` 敏感目录移动、`exec` 执行本轮写出程序。交互模式由 `confirmApproval` 弹 y/N，非交互一律拒绝。
-- **为什么现在做不了自动授权**（三个耦合点）：
-  1. 决策写在工具里：想加"工作区内可回滚的删除自动放行"，得逐个工具改；
-  2. 请求只有一句字符串：没法按 tool / path / risk 做规则匹配，也无法审计"谁批的、批了什么"；
-  3. 决策只有 bool：缺少 `once / session / always` 的授权粒度，也没有持久化授权。
-- **目标**：三层拆开，工具只依赖中间的授权接口。
-  1. **风险校验层**（#11）：产出 `Risk`；
-  2. **授权层**：`Authorizer interface { Authorize(ctx, Request) (Decision, error) }`，
-     `Request{ID, Tool, Risk, Summary, Details, Targets, Preview}`（`Preview` 用于覆盖前展示前几行 / diff），
-     `Decision{Kind: allow|deny, Grant: once|session|always, Reason, DecidedBy}`；
-     实现：`InteractiveAuthorizer`（现有 y/N，行为不变）、`DenyAllAuthorizer`（非交互默认）、后续 `RuleAuthorizer` / `AutoAuthorizer`；
-  3. **策略层**：`Matcher{Tool, MCP, PathPattern, RiskLevel, Category}` → `allow / deny / ask`，按 tier 定优先级，
-     子 agent 的策略只能更严（与 `docs/architecture-v0.2.md` 的 policy 分层对齐）。
-- **落地顺序**：
-  - a. 抽离：`Confirm` 调用点全部改走 `Authorize`，默认行为保持"交互 y/N、非交互拒绝"，补决策矩阵单测；
-  - b. 统一展示 + 审计：请求渲染统一带目标路径 / 影响面 / 是否可回滚；每次决策写 `calls.jsonl`
-    （`kind: approval.request / approval.decision`），可按 run 复盘；
-  - c. 自动授权：`-auto` 档只放行"可回滚 + 工作区内"的 `needs-approval`，
-    出工作区 / 删除 / 执行 / MCP 调用仍问人或拒绝；持久授权存 `~/.ai_agent/approvals.json`
-    （key = tool + 目标模板 + 风险档，带过期时间），配 `-approvals list|revoke`；
-  - d. 覆盖面：MCP 工具调用（`mcp_*`）与网络出站纳入同一条链路，`exec` 的自写程序确认并入。
-- **验收**：默认不传 `-auto` 时行为与现在完全一致（回归）；`-auto` 的白名单/拒绝路径各有单测；
-  授权决策可在 `calls.jsonl` 查到；撤销持久授权后立即回到询问状态。
+### [~] 12. 申请授权：抽离 Authorizer，为自动授权铺路
+- **已落地**（2026-11-25，`internal/tools/auth.go` + `grants.go`）：
+  - `Authorizer{Authorize(ctx, Request) (Decision, error)}`；`Request` 结构化（tool / category / level /
+    scope / targets / reversible / summary / details / preview），`Decision` 带 `once / session / always`。
+  - `Engine` 决策链：策略 `Rule{Tool,Category,Scope,Effect}` → 已授权（`GrantStore`）→
+    `-auto` 自动授权 → 人工确认；无通道 fail closed。
+  - `GrantStore`：session 只在内存，always 写 `~/.ai_agent/approvals.json`（0600，30 天过期，
+    key = tool + category + scope + 排序后的 targets），支持 `-approvals-list` / `-approvals-revoke`。
+  - 交互确认支持 `y / s / a` 三档；每次决策写 `calls.jsonl`（`approval.decision`）与 `app.log`。
+  - `-auto` 边界：低风险全放行；中风险仅"工作区内 + 可回滚"；删除/执行/软件目录仍问人或拒绝
+    （有 `TestAutoDoesNotApproveDelete` / `...SoftwareOverwrite` 兜底）。
+- **未做**：d. MCP 工具调用（`mcp_*`）与网络出站纳入授权链；策略规则目前只有代码内 API，
+  还没有 `policy.json` 之类的配置入口；子 agent 的"只能更严"约束尚未在代码里强制（只靠共享 Registry 继承）。
 
 ---
 
