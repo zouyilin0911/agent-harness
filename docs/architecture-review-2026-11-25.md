@@ -158,7 +158,7 @@ internal/
 | --- | --- | --- | --- | --- | --- |
 | **M1** | 拆 `policy`：4 个文件搬家 + `tools` 内引用改成 `policy.*` + main 改 import | 0.5 天 | 低（纯改名/移动） | 单 commit revert | `go test ./...`；`go list -deps ./internal/tools` 不含 policy 反向依赖 |
 | **M2** | `memory_note/recall` 迁到 `memory`；`builtin.go` 按工具拆 4 个文件 | 0.5 天 | 低 | 同上 | 依赖图无 `tools→memory`；工具行为测试全绿 |
-| **M3** | （可选）`capability.Provider` + `skills`/`mcp` 实现；main 变循环 | 1 天 | 中（碰启动路径） | 保留旧装配函数，flag 切换 | 技能/MCP 端到端（`-skills-list` / `-mcp-test`） |
+| **M3** | ✅ `capability.Provider` + `skills`/`mcp` 实现；main 变循环 | 1 天 | 中（碰启动路径） | 单 commit revert | 技能/MCP 端到端（`-skills-list` / `-mcp-test`） |
 
 不建议一次做完：M1/M2 是纯结构收益，M3 要看是否马上要接第三种能力。
 
@@ -199,5 +199,13 @@ internal/
 5. 测试随包迁移：`internal/policy/auth_test.go`（决策矩阵/持久化/撤销）、
    `internal/memory/tools_test.go`、`internal/tools/authorizer_test.go`（`-auto` 边界 + Approver 回退）。
 
-**M3（capability.Provider + skills/mcp 统一装配）未做**，触发条件：要接第三种能力提供方，
-或 `main.go` 装配再次超过 200 行。
+**M3 已于同日完成**（`internal/capability`）：
+
+- 契约：`Provider{Name, Tools, PromptSection, Close}` + `Register` / `PromptSections` / `CloseAll`（逆序关闭）；
+- `skills.Provider`：加载 → 索引 → 自带 `read_skill`，日志（roots / learned / read_skill）收进提供方；
+- `mcp.Provider`：握手 → 工具聚合 → `Close` 收子进程，失败列表由 `Failures()` 暴露；
+- `main` 的装配从「加载 skills → 注册 → 建索引 → 注册 read_skill → 加载 mcp → 连接 → 注册 → 拼 prompt」
+  收敛成「构造两个 provider → `capability.Register` → `PromptSections` → `CloseAll`」，900 → 865 行。
+
+**仍未做**：`main.go` 拆分（P1-1，flag/config/记忆/DAG/交互仍在同一文件，目标 ≤200 行）；
+MCP 工具调用尚未纳入授权链（TODO #12 d）；策略规则仍无配置文件入口。

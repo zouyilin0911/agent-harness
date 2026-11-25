@@ -151,6 +151,7 @@ internal/
 | `super/` 含 `board`/`sched` | `board`/`sched` 为顶层平级包 | 暂不动（收拢收益低于改动成本） |
 | `tools/` 含 MCP | MCP 是独立 `internal/mcp` | **保持独立**：`tools` 是被调用的契约，`skills`/`mcp` 是能力提供方，子包塞进父包会让依赖方向含混 |
 | 记忆工具的位置 | 从 `tools/memory.go` 迁到 `internal/memory/tools.go` | ✅ 2026-11-25（M2），依赖方向改为 memory → tools |
+| 能力提供方没有统一契约 | 新增 `internal/capability`（`Provider`），skills / mcp 各实现一份 | ✅ 2026-11-25（M3），加第三种能力不改组合根 |
 
 另外两条比"层级编号"更重要的规则，后续评审按这个判：
 

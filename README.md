@@ -288,6 +288,7 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
 | `internal/sandbox` | 命令执行：白名单、元字符拦截、超时、进程组强杀 |
 | `internal/tools` | 工具契约（Tool / Registry / Result）+ 内置工具 + 路径作用域（Scopes）；不依赖上层包 |
 | `internal/policy` | 风险校验（Risk / Assessment 三态）与授权链（Authorizer / Engine / GrantStore） |
+| `internal/capability` | 能力提供方契约（`Provider`）：统一「工具 + prompt 段 + 关闭」，技能与 MCP 各实现一份 |
 | `internal/skills` | 技能加载 / 安装 / `read_skill`：一个目录 = `tool.json` + 脚本 + `SKILL.md`（能力提供方） |
 | `internal/mcp` | MCP 客户端：`server.json` 配置、stdio JSON-RPC、`tools/list` → 工具适配（能力提供方） |
 | `cmd/harness` | 命令行入口 |

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zouyilin0911/ai_agent/internal/capability"
 	"github.com/zouyilin0911/ai_agent/internal/config"
 	"github.com/zouyilin0911/ai_agent/internal/event"
 	"github.com/zouyilin0911/ai_agent/internal/llm"
@@ -448,64 +449,27 @@ func run() int {
 		}
 	}
 
-	// 加载顺序：项目目录 skills/（开发期覆盖）→ 软件安装目录 ~/.ai_agent/skills。
-	roots := skillRoots(resolvedSkillsDir, resolvedSkillsHome)
-	for _, root := range roots {
-		logx.Infof(logCtx, "skills root: %s (%s)", root.Dir, root.Label)
-	}
-	learned, err := skills.LoadRoots(roots, resolvedWorkDir, runner)
+	// 能力提供方：技能（加载 + read_skill）与 MCP（握手 + 工具适配）。
+	// 统一契约后，组合根只做「收集 → 注册 → prompt 段 → 关闭」四步。
+	skillsProvider, err := skills.NewProvider(logCtx,
+		skillRoots(resolvedSkillsDir, resolvedSkillsHome), resolvedWorkDir, runner)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "load learned tools failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "load skills failed: %v\n", err)
 		return 1
 	}
-	learnedNames := make([]string, 0, len(learned))
-	for _, skill := range learned {
-		if err := registry.Register(skill); err != nil {
-			fmt.Fprintf(os.Stderr, "register learned tool failed: %v\n", err)
-			return 1
-		}
-		learnedNames = append(learnedNames, skill.Name())
-	}
-	logx.Infof(logCtx, "loaded %d learned tools: %v", len(learnedNames), learnedNames)
 
-	// 已加载技能建索引：system prompt 里列出来，read_skill 按名字读 SKILL.md。
-	// 文件类内置工具只放行了软件运行目录，但技能文档仍然需要按名字定位，
-	// 有 read_skill 就不必让模型自己拼绝对路径。
-	catalog := skills.NewCatalog(learned)
-	if catalog.Len() > 0 {
-		if err := registry.Register(skills.NewReadSkillTool(catalog)); err != nil {
-			fmt.Fprintf(os.Stderr, "register read_skill failed: %v\n", err)
-			return 1
-		}
-		logx.Infof(logCtx, "read_skill enabled: %d skills readable", catalog.Len())
-	}
-
-	// MCP 服务器：启动时逐个拉起 + 握手，把 tools/list 注册成 mcp_<server>_<tool>。
-	// 单个服务器失败只记日志，不阻塞整个 run。
 	mcpServers, err := mcp.LoadServers(mcpRoots(resolvedMCPDir, resolvedMCPHome))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "load mcp servers failed: %v\n", err)
 		return 1
 	}
-	connected, mcpFailures := mcp.Connect(ctx, mcpServers, resolvedWorkDir)
-	defer mcp.CloseAll(connected)
-	for _, failure := range mcpFailures {
-		logx.Errorf(logCtx, "mcp: %s unavailable: %v", failure.Server.Name, failure.Err)
-	}
-	mcpToolCount := 0
-	for _, entry := range connected {
-		for _, tool := range entry.Tools {
-			if err := registry.Register(tool); err != nil {
-				logx.Errorf(logCtx, "mcp: register %s failed: %v", tool.Name(), err)
-				continue
-			}
-			mcpToolCount++
-		}
-	}
-	if len(connected) > 0 || len(mcpFailures) > 0 {
-		logx.Infof(logCtx, "mcp: %d servers connected, %d tools registered, %d failed",
-			len(connected), mcpToolCount, len(mcpFailures))
-	}
+	mcpProvider := mcp.NewProvider(ctx, mcpServers, resolvedWorkDir)
+
+	providers := []capability.Provider{skillsProvider, mcpProvider}
+	defer capability.CloseAll(logCtx, providers)
+	registered := capability.Register(logCtx, registry, providers)
+	logx.Infof(logCtx, "capabilities: %d providers, %d tools registered", len(providers), registered)
+
 	if learn {
 		// create_tool 也写到软件安装目录：学到的能力不该绑在某次 run 的工作目录上。
 		createTool := skills.NewCreateTool(resolvedSkillsHome, runner, "run:"+runID)
@@ -517,7 +481,7 @@ func run() int {
 	}
 
 	// prompt 附加段：可访问目录 + 已安装技能索引 + MCP 服务器索引（空的段会被丢掉）。
-	promptExtras := joinPromptExtras(scopeSet.Prompt(), catalog.PromptSection(), mcp.PromptSection(connected))
+	promptExtras := joinPromptExtras(append([]string{scopeSet.Prompt()}, capability.PromptSections(providers)...)...)
 
 	if dag {
 		summary, err := runDAGMode(ctx, bus, runID, task, model, resolvedWorkDir, provider, registry, maxSteps, maxTokens, fake, logCtx, promptExtras)
