@@ -76,6 +76,22 @@ Close(): 关 stdin → 等 2s → 强杀
 - 服务器进程在 run 期间常驻（避免每次调用都冷启动 npx），run 结束统一关闭；
 - `-mcp-list` 只读配置（不起进程），`-mcp-test` 才真连——排查"装了但没出现"先跑 test。
 
+### 4.1 授权：默认信任，按需逐次确认
+
+MCP 服务器在安装时就被信任（`command` 会被直接 `exec`），所以**默认每次调用不弹确认**；
+`server.json` 里 `require_approval: true` 的服务器才逐次走授权链：
+
+```
+工具 Execute → policy.AssessMCPCall(server, tool)
+            → tools.Authorize(ctx, Request{category: mcp-call, level: high})
+            → 策略 → 已授权 → 人工（-auto 不会放行 high）
+```
+
+- 授权粒度是 **server + tool**（`Targets: [server, tool]`），不是每次调用的参数：
+  否则每次都算出新 key，等于没法"永久放行这个工具"；
+- 交互里同样支持 `y / s / a`，`a` 落 `~/.ai_agent/approvals.json`，`-approvals-revoke` 可撤；
+- 被拒时工具返回明确的拒绝文本（含 `decided_by`），模型不会重试。
+
 ---
 
 ## 5. 没做的事
@@ -83,5 +99,6 @@ Close(): 关 stdin → 等 2s → 强杀
 - 远程传输（Streamable HTTP / SSE）与会话恢复；
 - MCP resources / prompts / sampling（当前只用 `tools/*`）；
 - 每个服务器的工具白名单与 policy 分层（现在全量注册）；
-  MCP 工具调用尚未接入授权链（`internal/tools/auth.go`），见 TODO #12 d；
+- 已接入授权链：`require_approval: true` 的服务器每次调用都走 `policy.AssessMCPCall`，
+  默认 false（安装即信任），见 §4.1；
 - 服务器进程的资源限制（内存 / CPU），需要沙箱化时再补。

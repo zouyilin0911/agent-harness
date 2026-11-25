@@ -46,6 +46,9 @@ type Server struct {
 	TimeoutSeconds int `json:"timeout_seconds"`
 	// Enabled 为 false 时不启动；缺省视为启用。
 	Enabled *bool `json:"enabled"`
+	// RequireApproval 为 true 时，每次工具调用都走授权链（policy 的 mcp-call）。
+	// 默认 false：服务器在安装时就已被信任（command 会被直接 exec）。
+	RequireApproval bool `json:"require_approval"`
 
 	// Dir 是加载时这个配置所在的目录（安装位置）。
 	Dir string `json:"-"`

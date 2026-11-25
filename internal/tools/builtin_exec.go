@@ -69,7 +69,7 @@ func (t *execTool) Execute(ctx context.Context, args map[string]any) Result {
 				}
 			}
 			assessment := policy.AssessExec(t.scope, command)
-			decision := authorize(ctx, policy.NewRequest(assessment, assessment.Risk.Summary,
+			decision := Authorize(ctx, policy.NewRequest(assessment, assessment.Risk.Summary,
 				"written this turn: "+strings.Join(hits, ", "), "reversible: no (exec)"))
 			if !decision.Allow {
 				t.state.markDeclinedExec(command)

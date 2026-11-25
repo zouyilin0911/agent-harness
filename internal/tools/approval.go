@@ -10,7 +10,7 @@ import (
 // 由交互 REPL 注入；非交互模式不注入，危险操作默认拒绝。
 //
 // 工具本身不再直接调 Approver：授权链在 internal/policy（策略 → 已授权 → 自动 → 人工），
-// 这条旧接口只为兼容保留（测试与第三方注入），authorize() 会回退到它。
+// 这条旧接口只为兼容保留（测试与第三方注入），Authorize() 会回退到它。
 type Approver func(prompt string) bool
 
 type approverKey struct{}
@@ -29,13 +29,15 @@ func ApproverFrom(ctx context.Context) Approver {
 }
 
 // Confirm 请求人工确认（旧接口，仅供兼容）。
-// 新代码请走 authorize(ctx, policy.Request)：它支持策略、已授权与自动授权。
+// 新代码请走 Authorize(ctx, policy.Request)：它支持策略、已授权与自动授权。
 func Confirm(ctx context.Context, prompt string) bool {
-	return authorize(ctx, policy.Request{Tool: "confirm", Summary: prompt}).Allow
+	return Authorize(ctx, policy.Request{Tool: "confirm", Summary: prompt}).Allow
 }
 
-// authorize 是工具侧的入口：优先用注入的 Authorizer，其次兼容旧的 Approver。
-func authorize(ctx context.Context, req policy.Request) policy.Decision {
+// Authorize 是工具侧的统一入口：优先用注入的 Authorizer（policy.Engine），
+// 其次兼容旧的 Approver，都没有则 fail closed。
+// 内置工具与 MCP 适配器都走这里，保证"谁批的、批了什么"只有一个出口。
+func Authorize(ctx context.Context, req policy.Request) policy.Decision {
 	if authorizer := policy.AuthorizerFrom(ctx); authorizer != nil {
 		decision, err := authorizer.Authorize(ctx, req)
 		if err != nil {

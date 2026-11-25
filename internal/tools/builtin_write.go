@@ -65,7 +65,7 @@ func (t *writeFileTool) Execute(ctx context.Context, args map[string]any) Result
 			// 覆盖软件目录里的既有文件算敏感操作：新增文件放行，改已有的要点头。
 			assessment := policy.AssessFile("write_file", scope.Target(), policy.CategoryOverwrite,
 				[]string{full}, true, fmt.Sprintf("overwrite existing file %s in %s?", path, scope.Label))
-			decision := authorize(ctx, policy.NewRequest(assessment, assessment.Risk.Summary,
+			decision := Authorize(ctx, policy.NewRequest(assessment, assessment.Risk.Summary,
 				"scope: "+scope.Dir, "reversible: yes (overwrite)"))
 			if !decision.Allow {
 				return Result{
@@ -152,7 +152,7 @@ func (t *renameFileTool) Execute(ctx context.Context, args map[string]any) Resul
 	)
 	if assessment.NeedsApproval() {
 		summary := fmt.Sprintf("move %s -> %s in %s?", from, to, toScope.Label)
-		decision := authorize(ctx, policy.NewRequest(assessment, summary,
+		decision := Authorize(ctx, policy.NewRequest(assessment, summary,
 			"from: "+fromPath, "to: "+toPath, "reversible: yes (rename)"))
 		if !decision.Allow {
 			return Result{
@@ -326,7 +326,7 @@ func (t *deleteFileTool) Execute(ctx context.Context, args map[string]any) Resul
 	}
 
 	prompt := "delete " + strings.Join(rawPaths, ", ") + "?"
-	decision := authorize(ctx, policy.NewRequest(assessment, prompt,
+	decision := Authorize(ctx, policy.NewRequest(assessment, prompt,
 		"scope: "+assessment.Risk.Scope, "reversible: no (delete)"))
 	// 只有"确实弹了确认且用户拒绝"才记入本轮黑名单；没有确认通道时的默认拒绝
 	// 不代表用户表态，不能挡住后续交互轮里真正的人工确认。

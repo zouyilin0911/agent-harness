@@ -231,7 +231,7 @@ func TestToolAdapter(t *testing.T) {
 		}
 	}
 
-	tool := newToolAdapter(client, echo, ToolName("fake", echo.Name))
+	tool := newToolAdapter(client, echo, ToolName("fake", echo.Name), false)
 	if tool.Name() != "mcp_fake_echo" {
 		t.Fatalf("tool name = %q", tool.Name())
 	}
@@ -260,13 +260,13 @@ func TestToolRenderContent(t *testing.T) {
 		byName[spec.Name] = spec
 	}
 
-	image := newToolAdapter(client, byName["picture"], ToolName("fake", "picture"))
+	image := newToolAdapter(client, byName["picture"], ToolName("fake", "picture"), false)
 	result := image.Execute(context.Background(), nil)
 	if result.IsError || !strings.Contains(result.Content, "image/png omitted") {
 		t.Fatalf("image content = %q", result.Content)
 	}
 
-	big := newToolAdapter(client, byName["big.output"], ToolName("fake", "big.output"))
+	big := newToolAdapter(client, byName["big.output"], ToolName("fake", "big.output"), false)
 	result = big.Execute(context.Background(), nil)
 	if !result.Truncated || len(result.Content) > maxToolOutput+100 {
 		t.Fatalf("big output not truncated: len=%d truncated=%v", len(result.Content), result.Truncated)

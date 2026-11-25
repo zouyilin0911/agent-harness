@@ -180,3 +180,25 @@ func dedupeStrings(values []string) []string {
 	}
 	return out
 }
+
+// AssessMCPCall 评估一次 MCP 工具调用。
+//
+// MCP 服务器在安装时就被信任（command 会被直接 exec），所以默认不逐次询问；
+// server.json 里 require_approval=true 的服务器，每次调用都走授权链。
+// 目标只记 server / tool 两级：授权粒度是"这个服务器的这个工具"，
+// 而不是某次调用的具体参数——否则每次都算出新 key，等于没法授权。
+func AssessMCPCall(server, tool string) Assessment {
+	return Assessment{
+		Verdict: VerdictNeedsApproval,
+		Risk: Risk{
+			Tool:       "mcp:" + server,
+			Category:   CategoryMCPCall,
+			Level:      RiskHigh,
+			Scope:      "mcp",
+			Targets:    []string{server, tool},
+			Reversible: false,
+			Summary:    "call mcp tool " + server + "/" + tool + "?",
+		},
+		Reason: "this mcp server requires approval for every tool call",
+	}
+}

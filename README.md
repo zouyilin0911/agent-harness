@@ -408,7 +408,8 @@ go run ./cmd/harness -mcp-remove fs
   "args": ["-y", "@modelcontextprotocol/server-filesystem", "."],
   "env": { "LOG_LEVEL": "warn" },
   "timeout_seconds": 20,
-  "enabled": true
+  "enabled": true,
+  "require_approval": false
 }
 ```
 
@@ -416,6 +417,9 @@ go run ./cmd/harness -mcp-remove fs
 - **工具形状**：参数 schema 用服务器给的 `inputSchema`（缺 `type` 时补 `object`），
   返回内容把 `text` 拼起来，图片等二进制只留占位符，超过 8KB 截断；
 - **超时**：单次请求默认 15s（`timeout_seconds` 可调，上限 120s），超时/进程崩溃都会转成工具错误；
+- **授权**：默认信任已装服务器（安装即授权），每次调用不弹确认；把 `require_approval` 设为 `true`
+  后，该服务器的**每次工具调用**都走授权链（`category=mcp-call`，high），支持 `y/s/a`
+  与 `-approvals-list` / `-approvals-revoke`，`-auto` 不会自动放行这类调用。
 - **安全**：`command` 会被直接 `exec`，装一个服务器等于信任它的代码——所以只能人工 CLI 安装，
   run 中不会自动装；`enabled: false` 可先登记不启动。stdio 传输，远程 HTTP/SSE 尚未实现。
 

@@ -158,8 +158,9 @@
     技能/记忆目录 = needs-approval（high，覆盖/移动归一成 `write-software`）；日志数据目录 = denied。
   - `delete_file` / `write_file` / `rename_file` / `exec` 都已改为「先校验、再授权」，
     多路径 / rename 两端用 `combineAssessments` 取更严的判定。
-- **未做**：`exec` 命令涉及的路径粗粒度 scope 校验（现在只判"是否执行本轮写出的程序"）；
-  MCP 工具调用尚未归入同一套 `Check`（见 #12 d）。
+- **未做**：`exec` 命令涉及的路径粗粒度 scope 校验（现在只判"是否执行本轮写出的程序"）。
+- **补充（2026-11-25）**：MCP 调用已归入同一套判定——`policy.AssessMCPCall`
+  在 `require_approval: true` 的服务器上产出 `CategoryMCPCall / high`，见 #12。
 
 ### [~] 12. 申请授权：抽离 Authorizer，为自动授权铺路
 - **已落地**（2026-11-25，`internal/policy/auth.go` + `grants.go`；M1 已从 tools 抽出）：
@@ -172,8 +173,10 @@
   - 交互确认支持 `y / s / a` 三档；每次决策写 `calls.jsonl`（`approval.decision`）与 `app.log`。
   - `-auto` 边界：低风险全放行；中风险仅"工作区内 + 可回滚"；删除/执行/软件目录仍问人或拒绝
     （有 `TestAutoDoesNotApproveDelete` / `...SoftwareOverwrite` 兜底）。
-- **未做**：d. MCP 工具调用（`mcp_*`）与网络出站纳入授权链；策略规则目前只有代码内 API，
-  还没有 `policy.json` 之类的配置入口；子 agent 的"只能更严"约束尚未在代码里强制（只靠共享 Registry 继承）。
+- **已补（2026-11-25）**：d 的前半——MCP 工具调用纳入授权链（`server.json` 的
+  `require_approval: true` 逐次确认，粒度 server+tool，`-auto` 不放行 high）。
+- **未做**：网络出站（`exec` 里的 curl 等）仍没有统一拦截；策略规则只有代码内 API，
+  还没有 `policy.json` 配置入口；子 agent 的"只能更严"尚未在代码里强制（只靠共享 Registry 继承）。
 
 ---
 

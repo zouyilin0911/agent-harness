@@ -243,3 +243,19 @@ func TestGrantEntryExpiry(t *testing.T) {
 		t.Fatal("entry should still be valid")
 	}
 }
+
+func TestAssessMCPCall(t *testing.T) {
+	assessment := AssessMCPCall("fs", "write_file")
+	if assessment.Verdict != VerdictNeedsApproval {
+		t.Fatalf("verdict = %v, want needs-approval", assessment.Verdict)
+	}
+	if assessment.Risk.Category != CategoryMCPCall || assessment.Risk.Level != RiskHigh {
+		t.Fatalf("risk = %+v", assessment.Risk)
+	}
+	if len(assessment.Risk.Targets) != 2 || assessment.Risk.Targets[0] != "fs" || assessment.Risk.Targets[1] != "write_file" {
+		t.Fatalf("targets = %v, want [server tool] granularity", assessment.Risk.Targets)
+	}
+	if assessment.Risk.Reversible {
+		t.Fatal("mcp call should be treated as irreversible (side effects unknown)")
+	}
+}

@@ -65,7 +65,7 @@ func Connect(ctx context.Context, servers []Server, workDir string) ([]Connected
 				continue
 			}
 			used[name] = server.Name + "/" + spec.Name
-			entry.Tools = append(entry.Tools, newToolAdapter(client, spec, name))
+			entry.Tools = append(entry.Tools, newToolAdapter(client, spec, name, server.RequireApproval))
 			entry.ToolNames = append(entry.ToolNames, name)
 		}
 		connected = append(connected, entry)

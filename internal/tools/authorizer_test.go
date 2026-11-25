@@ -15,13 +15,13 @@ func TestAuthorizeFallsBackToApprover(t *testing.T) {
 	ctx := WithApprover(context.Background(), func(prompt string) bool {
 		return strings.Contains(prompt, "delete a.txt")
 	})
-	decision := authorize(ctx, policy.Request{Summary: "delete a.txt?", Targets: []string{"a.txt"}})
+	decision := Authorize(ctx, policy.Request{Summary: "delete a.txt?", Targets: []string{"a.txt"}})
 	if !decision.Allow || decision.DecidedBy != "human" {
 		t.Fatalf("decision = %+v, want approved", decision)
 	}
 
 	ctxDeny := WithApprover(context.Background(), func(string) bool { return false })
-	decision = authorize(ctxDeny, policy.Request{Summary: "delete a.txt?"})
+	decision = Authorize(ctxDeny, policy.Request{Summary: "delete a.txt?"})
 	if decision.Allow || decision.Reason != "declined by user" {
 		t.Fatalf("decision = %+v, want declined", decision)
 	}

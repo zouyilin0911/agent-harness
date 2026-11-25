@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/zouyilin0911/ai_agent/internal/policy"
 	"github.com/zouyilin0911/ai_agent/internal/tools"
 )
 
@@ -42,10 +43,12 @@ type toolAdapter struct {
 	server string
 	spec   ToolSpec
 	name   string
+	// requireApproval 来自 server.json：为 true 时每次调用都问授权链。
+	requireApproval bool
 }
 
-func newToolAdapter(client *Client, spec ToolSpec, name string) *toolAdapter {
-	return &toolAdapter{client: client, server: client.server.Name, spec: spec, name: name}
+func newToolAdapter(client *Client, spec ToolSpec, name string, requireApproval bool) *toolAdapter {
+	return &toolAdapter{client: client, server: client.server.Name, spec: spec, name: name, requireApproval: requireApproval}
 }
 
 func (t *toolAdapter) Name() string { return t.name }
@@ -61,6 +64,19 @@ func (t *toolAdapter) Description() string {
 func (t *toolAdapter) Parameters() json.RawMessage { return normalizeSchema(t.spec.InputSchema) }
 
 func (t *toolAdapter) Execute(ctx context.Context, args map[string]any) tools.Result {
+	if t.requireApproval {
+		assessment := policy.AssessMCPCall(t.server, t.spec.Name)
+		decision := tools.Authorize(ctx, policy.NewRequest(assessment, assessment.Risk.Summary,
+			"server: "+t.server, "tool: "+t.spec.Name, "reversible: no (external side effects unknown)"))
+		if !decision.Allow {
+			return tools.Result{
+				Content: fmt.Sprintf("mcp %s/%s canceled: approval required but not granted (%s). Do NOT retry; ask the user whether this tool should be allowed.", t.server, t.spec.Name, decision.Reason),
+				IsError: true,
+				Data:    map[string]any{"declined": true, "server": t.server, "tool": t.spec.Name, "decided_by": decision.DecidedBy},
+			}
+		}
+	}
+
 	result, err := t.client.CallTool(ctx, t.spec.Name, args)
 	if err != nil {
 		return tools.Result{
