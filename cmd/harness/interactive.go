@@ -7,8 +7,8 @@ import (
 	"io"
 	"strings"
 
+	"github.com/zouyilin0911/ai_agent/internal/policy"
 	"github.com/zouyilin0911/ai_agent/internal/termio"
-	"github.com/zouyilin0911/ai_agent/internal/tools"
 )
 
 const interactiveHelp = `commands:
@@ -22,12 +22,12 @@ confirmation prompts: y = this once · s = this session · a = always (stored in
 type turnFunc func(ctx context.Context, line string) (string, error)
 
 // authorizationFunc 向用户确认一次有副作用的动作，返回授权决策。
-type authorizationFunc func(req tools.Request) tools.Decision
+type authorizationFunc func(req policy.Request) policy.Decision
 
 // confirmAuthorization 复用 REPL 的同一个 scanner 读确认，避免两个 reader 争抢 stdin。
 // 支持四档回答：y 只放行这一次，s 本次会话放行，a 持久放行（写入 approvals.json），其它一律拒绝。
 func confirmAuthorization(scanner *bufio.Scanner, stdout io.Writer) authorizationFunc {
-	return func(req tools.Request) tools.Decision {
+	return func(req policy.Request) policy.Decision {
 		fmt.Fprint(stdout, termio.Warn(req.PromptText()))
 		for _, detail := range req.Details {
 			fmt.Fprintf(stdout, "\n  %s", termio.Dim(detail))
@@ -36,18 +36,18 @@ func confirmAuthorization(scanner *bufio.Scanner, stdout io.Writer) authorizatio
 		if !scanner.Scan() {
 			// EOF 视为拒绝（危险操作不应在管道场景下默认放行）。
 			fmt.Fprintln(stdout, "denied (no input)")
-			return tools.Decision{Allow: false, Reason: "no input", DecidedBy: "human"}
+			return policy.Decision{Allow: false, Reason: "no input", DecidedBy: "human"}
 		}
 		switch strings.ToLower(strings.TrimSpace(scanner.Text())) {
 		case "y", "yes":
-			return tools.Decision{Allow: true, Grant: tools.GrantOnce, DecidedBy: "human"}
+			return policy.Decision{Allow: true, Grant: policy.GrantOnce, DecidedBy: "human"}
 		case "s", "session":
-			return tools.Decision{Allow: true, Grant: tools.GrantSession, DecidedBy: "human", Reason: "granted for this session"}
+			return policy.Decision{Allow: true, Grant: policy.GrantSession, DecidedBy: "human", Reason: "granted for this session"}
 		case "a", "always":
-			return tools.Decision{Allow: true, Grant: tools.GrantAlways, DecidedBy: "human", Reason: "granted persistently"}
+			return policy.Decision{Allow: true, Grant: policy.GrantAlways, DecidedBy: "human", Reason: "granted persistently"}
 		default:
 			fmt.Fprintln(stdout, termio.Error("denied"))
-			return tools.Decision{Allow: false, Reason: "declined by user", DecidedBy: "human"}
+			return policy.Decision{Allow: false, Reason: "declined by user", DecidedBy: "human"}
 		}
 	}
 }
@@ -55,9 +55,9 @@ func confirmAuthorization(scanner *bufio.Scanner, stdout io.Writer) authorizatio
 // runInteractive 运行交互式对话循环。stdin 一行一行读，stdout 输出结果。
 // 历史由调用方（engine 的 memory）维护，这里只负责读写循环。
 // auth 提供授权链（策略 / 已授权 / 自动 / 人工）；nil 时只保留人工确认。
-func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout io.Writer, workDir, model string, auth *tools.Engine) error {
+func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout io.Writer, workDir, model string, auth *policy.Engine) error {
 	if auth == nil {
-		auth = &tools.Engine{}
+		auth = &policy.Engine{}
 	}
 
 	fmt.Fprintf(stdout, "interactive agent (workdir=%s model=%s)\n", workDir, model)
@@ -95,7 +95,7 @@ func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout 
 
 		// 危险操作（如 delete_file）走同一个 scanner 做人工确认；
 		// 授权链在引擎里（策略 / 已授权 / 自动），这里只提供"问人"这一环。
-		turnCtx := tools.WithAuthorizer(ctx, auth.WithAsk(ask))
+		turnCtx := policy.WithAuthorizer(ctx, auth.WithAsk(ask))
 		out, err := turn(turnCtx, line)
 		if err != nil {
 			fmt.Fprintf(stdout, "error: %v\n", termio.Error(err.Error()))

@@ -1,11 +1,15 @@
 package tools
 
-import "context"
+import (
+	"context"
+
+	"github.com/zouyilin0911/ai_agent/internal/policy"
+)
 
 // Approver 是一次人工确认回调：给出提示文本，返回是否允许。
 // 由交互 REPL 注入；非交互模式不注入，危险操作默认拒绝。
 //
-// 现在工具不再直接调 Approver：授权链在 auth.go（策略 → 已授权 → 自动 → 人工），
+// 工具本身不再直接调 Approver：授权链在 internal/policy（策略 → 已授权 → 自动 → 人工），
 // 这条旧接口只为兼容保留（测试与第三方注入），authorize() 会回退到它。
 type Approver func(prompt string) bool
 
@@ -25,7 +29,30 @@ func ApproverFrom(ctx context.Context) Approver {
 }
 
 // Confirm 请求人工确认（旧接口，仅供兼容）。
-// 新代码请走 authorize(ctx, Request)：它支持策略、已授权与自动授权。
+// 新代码请走 authorize(ctx, policy.Request)：它支持策略、已授权与自动授权。
 func Confirm(ctx context.Context, prompt string) bool {
-	return authorize(ctx, Request{Tool: "confirm", Summary: prompt}).Allow
+	return authorize(ctx, policy.Request{Tool: "confirm", Summary: prompt}).Allow
+}
+
+// authorize 是工具侧的入口：优先用注入的 Authorizer，其次兼容旧的 Approver。
+func authorize(ctx context.Context, req policy.Request) policy.Decision {
+	if authorizer := policy.AuthorizerFrom(ctx); authorizer != nil {
+		decision, err := authorizer.Authorize(ctx, req)
+		if err != nil {
+			return policy.Decision{Allow: false, Reason: err.Error(), DecidedBy: "error"}
+		}
+		return decision
+	}
+	if approver := ApproverFrom(ctx); approver != nil {
+		if approver(req.PromptText()) {
+			return policy.Decision{Allow: true, Grant: policy.GrantOnce, Reason: "approved by user", DecidedBy: "human"}
+		}
+		return policy.Decision{Allow: false, Reason: "declined by user", DecidedBy: "human"}
+	}
+	return policy.Decision{Allow: false, Reason: "no approval channel (non-interactive run)", DecidedBy: "system"}
+}
+
+// approvalChannel 报告当前 ctx 是否有确认通道（人工或授权器）。
+func approvalChannel(ctx context.Context) bool {
+	return policy.AuthorizerFrom(ctx) != nil || ApproverFrom(ctx) != nil
 }

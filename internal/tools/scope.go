@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/zouyilin0911/ai_agent/internal/policy"
 )
 
 // Scope 是一处允许文件工具访问的目录。
@@ -18,6 +20,11 @@ type Scope struct {
 	Label     string
 	Writable  bool
 	Sensitive bool
+}
+
+// Target 把 Scope 转成 policy 的标注结构（policy 不 import tools，避免反向依赖）。
+func (s Scope) Target() policy.Target {
+	return policy.Target{Dir: s.Dir, Label: s.Label, Writable: s.Writable, Sensitive: s.Sensitive}
 }
 
 // Scopes 是「工作区 + 软件运行目录」的访问集合。
@@ -164,4 +171,84 @@ func sameDir(a, b string) bool {
 		return a == b
 	}
 	return filepath.Clean(absA) == filepath.Clean(absB)
+}
+
+func resolvePath(root, p string) (string, error) {
+	if strings.TrimSpace(p) == "" {
+		return "", fmt.Errorf("path must not be empty")
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve working directory failed: %w", err)
+	}
+	rootReal, err := filepath.EvalSymlinks(rootAbs)
+	if err != nil {
+		return "", fmt.Errorf("resolve working directory symlinks failed: %w", err)
+	}
+	target := p
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(rootAbs, target)
+	}
+	target = filepath.Clean(target)
+
+	// 第一道闸：纯词法检查，先挡住 .. 与绝对路径逃逸。
+	rel, err := filepath.Rel(rootAbs, target)
+	if err != nil {
+		return "", fmt.Errorf("resolve path failed: %w", err)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes working directory %s, rejected", p, rootAbs)
+	}
+
+	// 第二道闸：symlink 展开后仍必须在 root 内。
+	_, statErr := os.Lstat(target)
+	switch {
+	case statErr == nil:
+		resolved, err := filepath.EvalSymlinks(target)
+		if err != nil {
+			return "", fmt.Errorf("resolve path %q symlinks failed: %w", target, err)
+		}
+		if !withinRoot(rootReal, resolved) {
+			return "", fmt.Errorf("path %q escapes working directory %s via symlink, rejected", p, rootReal)
+		}
+	case os.IsNotExist(statErr):
+		ancestor, err := evalExistingAncestor(target)
+		if err != nil {
+			return "", err
+		}
+		if !withinRoot(rootReal, ancestor) {
+			return "", fmt.Errorf("path %q escapes working directory %s via symlink, rejected", p, rootReal)
+		}
+	default:
+		return "", fmt.Errorf("stat path %q failed: %w", target, statErr)
+	}
+	return target, nil
+}
+
+func withinRoot(rootReal, path string) bool {
+	rel, err := filepath.Rel(rootReal, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+// evalExistingAncestor 从目标的父目录开始向上找最近存在的目录，并返回其真实路径。
+// write_file 的目标可能包含尚未创建的目录，直接用 EvalSymlinks(dir) 会报不存在。
+func evalExistingAncestor(target string) (string, error) {
+	dir := filepath.Dir(target)
+	for {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			return resolved, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", fmt.Errorf("resolve parent directory %q failed: %w", dir, err)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("resolve parent directory %q failed: %w", dir, err)
+		}
+		dir = parent
+	}
 }

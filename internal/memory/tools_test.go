@@ -1,4 +1,4 @@
-package tools
+package memory
 
 import (
 	"context"
@@ -6,18 +6,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/zouyilin0911/ai_agent/internal/memory"
 )
 
 func TestMemoryNoteWritesCandidateOnly(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	store, err := memory.NewFactStore(root)
+	store, err := NewFactStore(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tool := NewMemoryNoteTool(store, "run-42")
+	tool := NewNoteTool(store, "run-42")
 	res := tool.Execute(ctx, map[string]any{"text": "user prefers terse summaries"})
 	if res.IsError {
 		t.Fatalf("execute failed: %s", res.Content)
@@ -43,24 +41,24 @@ func TestMemoryRecallTool(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	dataDir := t.TempDir()
-	store, err := memory.NewFactStore(root)
+	store, err := NewFactStore(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Put(ctx, memory.FactProject, memory.Fact{
+	if _, err := store.Put(ctx, FactProject, Fact{
 		Subject: "arch/index",
 		Body:    "## 决策\n派生索引放在 var/index，删除后重建。",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	idx, err := memory.NewIndex(dataDir, root)
+	idx, err := NewIndex(dataDir, root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := idx.Rebuild(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	tool := NewMemoryRecallTool(idx)
+	tool := NewRecallTool(idx)
 	res := tool.Execute(ctx, map[string]any{"query": "索引", "k": float64(3)})
 	if res.IsError || !strings.Contains(res.Content, "arch/index") {
 		t.Fatalf("recall result = %+v", res)

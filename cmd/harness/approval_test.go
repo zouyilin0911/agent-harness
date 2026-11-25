@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zouyilin0911/ai_agent/internal/policy"
 	"github.com/zouyilin0911/ai_agent/internal/tools"
 )
 
@@ -67,7 +68,7 @@ func TestInteractiveAlwaysGrantPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	approvals := filepath.Join(t.TempDir(), "approvals.json")
-	store, err := tools.OpenGrantStore(approvals)
+	store, err := policy.OpenGrantStore(approvals)
 	if err != nil {
 		t.Fatalf("OpenGrantStore: %v", err)
 	}
@@ -80,7 +81,7 @@ func TestInteractiveAlwaysGrantPersists(t *testing.T) {
 		res := deleteTool.Execute(ctx, map[string]any{"path": "victim.txt"})
 		return res.Content, nil
 	}
-	auth := &tools.Engine{Grants: store}
+	auth := &policy.Engine{Grants: store}
 	in := "delete\na\n/exit\ny\n"
 	if err := runInteractive(context.Background(), turn, strings.NewReader(in), &out, root, "test", auth); err != nil {
 		t.Fatalf("runInteractive: %v", err)
@@ -89,7 +90,7 @@ func TestInteractiveAlwaysGrantPersists(t *testing.T) {
 		t.Fatalf("file should be deleted after 'always' grant, stat err=%v", err)
 	}
 	entries := store.List()
-	if len(entries) != 1 || entries[0].Grant != tools.GrantAlways {
+	if len(entries) != 1 || entries[0].Grant != policy.GrantAlways {
 		t.Fatalf("approvals = %+v, want one always grant", entries)
 	}
 	if _, err := os.Stat(approvals); err != nil {

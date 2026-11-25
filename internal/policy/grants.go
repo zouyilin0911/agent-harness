@@ -1,4 +1,4 @@
-package tools
+package policy
 
 import (
 	"encoding/json"

@@ -1,10 +1,6 @@
-package tools
+package policy
 
-import (
-	"context"
-	"fmt"
-	"strings"
-)
+import "context"
 
 // Grant 是授权的有效期粒度。
 type Grant string
@@ -219,36 +215,4 @@ func autoAllowed(req Request) bool {
 		return true
 	}
 	return req.Level == RiskMedium && req.Scope == ScopeWorkspace && req.Reversible
-}
-
-// authorize 是工具侧的入口：优先用注入的 Authorizer，其次兼容旧的 Approver。
-func authorize(ctx context.Context, req Request) Decision {
-	if authorizer := AuthorizerFrom(ctx); authorizer != nil {
-		decision, err := authorizer.Authorize(ctx, req)
-		if err != nil {
-			return Decision{Allow: false, Reason: err.Error(), DecidedBy: "error"}
-		}
-		return decision
-	}
-	if approver := ApproverFrom(ctx); approver != nil {
-		if approver(req.PromptText()) {
-			return Decision{Allow: true, Grant: GrantOnce, Reason: "approved by user", DecidedBy: "human"}
-		}
-		return Decision{Allow: false, Reason: "declined by user", DecidedBy: "human"}
-	}
-	return Decision{Allow: false, Reason: "no approval channel (non-interactive run)", DecidedBy: "system"}
-}
-
-// approvalChannel 报告当前 ctx 是否有确认通道（人工或授权器）。
-func approvalChannel(ctx context.Context) bool {
-	return AuthorizerFrom(ctx) != nil || ApproverFrom(ctx) != nil
-}
-
-// DeniedMessage 统一"被拒绝"时给模型看的措辞。
-func DeniedMessage(decision Decision) string {
-	reason := strings.TrimSpace(decision.Reason)
-	if reason == "" {
-		reason = "not granted"
-	}
-	return fmt.Sprintf("action canceled: human confirmation required but not granted (%s). Do NOT retry; report it and let the user decide.", reason)
 }

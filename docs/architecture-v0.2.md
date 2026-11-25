@@ -139,6 +139,24 @@ internal/
 
 依赖铁律：**只能向下依赖**，`schema` 与 `event` 被全层依赖但不反向依赖。禁止出现 OpenHands 那种"一个文件知道所有事"的中心化对象。
 
+### 4.1 现状偏差与占位（2026-11-25 评审）
+
+评审结论见 [architecture-review-2026-11-25.md](architecture-review-2026-11-25.md)。与本节的差异：
+
+| 本节规划 | 现状 | 处理 |
+| --- | --- | --- |
+| `policy/` | **已落地**：`internal/policy`（Risk / Engine / GrantStore） | ✅ 2026-11-25 完成（M1） |
+| `context/` | 未实现 | 建议改名 `contextbuild/`（避免与标准库同名） |
+| `telemetry/` `eval/` | 未实现 | 已建占位包 `doc.go` |
+| `super/` 含 `board`/`sched` | `board`/`sched` 为顶层平级包 | 暂不动（收拢收益低于改动成本） |
+| `tools/` 含 MCP | MCP 是独立 `internal/mcp` | **保持独立**：`tools` 是被调用的契约，`skills`/`mcp` 是能力提供方，子包塞进父包会让依赖方向含混 |
+| 记忆工具的位置 | 从 `tools/memory.go` 迁到 `internal/memory/tools.go` | ✅ 2026-11-25（M2），依赖方向改为 memory → tools |
+
+另外两条比"层级编号"更重要的规则，后续评审按这个判：
+
+1. **实现依赖契约**：`memory` / `skills` / `mcp` 可以 import `tools`，`tools` 不许 import 它们；
+2. `policy` 不 import 任何业务包，只接受标注字符串，保证任何工具都能复用。
+
 ---
 
 ## 5. 核心数据模型（设计草案，非最终代码）

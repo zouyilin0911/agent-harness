@@ -162,7 +162,7 @@
   MCP 工具调用尚未归入同一套 `Check`（见 #12 d）。
 
 ### [~] 12. 申请授权：抽离 Authorizer，为自动授权铺路
-- **已落地**（2026-11-25，`internal/tools/auth.go` + `grants.go`）：
+- **已落地**（2026-11-25，`internal/policy/auth.go` + `grants.go`；M1 已从 tools 抽出）：
   - `Authorizer{Authorize(ctx, Request) (Decision, error)}`；`Request` 结构化（tool / category / level /
     scope / targets / reversible / summary / details / preview），`Decision` 带 `once / session / always`。
   - `Engine` 决策链：策略 `Rule{Tool,Category,Scope,Effect}` → 已授权（`GrantStore`）→

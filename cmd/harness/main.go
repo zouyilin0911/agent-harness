@@ -22,6 +22,7 @@ import (
 	"github.com/zouyilin0911/ai_agent/internal/loop"
 	"github.com/zouyilin0911/ai_agent/internal/mcp"
 	"github.com/zouyilin0911/ai_agent/internal/memory"
+	"github.com/zouyilin0911/ai_agent/internal/policy"
 	"github.com/zouyilin0911/ai_agent/internal/sandbox"
 	"github.com/zouyilin0911/ai_agent/internal/schema"
 	"github.com/zouyilin0911/ai_agent/internal/skills"
@@ -363,15 +364,15 @@ func run() int {
 
 	// 授权链：策略 → 已授权（会话/持久）→ 自动（-auto）→ 人工确认。
 	// 工具只调用 tools.authorize，不关心决策来自哪一环；每次决策都进 calls.jsonl。
-	grants, err := tools.OpenGrantStore(resolvedApprovalsPath)
+	grants, err := policy.OpenGrantStore(resolvedApprovalsPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init approvals failed: %v\n", err)
 		return 1
 	}
-	authEngine := &tools.Engine{
+	authEngine := &policy.Engine{
 		Grants: grants,
 		Auto:   autoApprove,
-		Audit: func(ev tools.AuditEvent) {
+		Audit: func(ev policy.AuditEvent) {
 			reason := ""
 			if ev.Reason != "" {
 				reason = " reason=" + ev.Reason
@@ -386,7 +387,7 @@ func run() int {
 			})
 		},
 	}
-	ctx = tools.WithAuthorizer(ctx, authEngine)
+	ctx = policy.WithAuthorizer(ctx, authEngine)
 	logx.Infof(logCtx, "approvals: store=%s auto=%t", grants.Path(), autoApprove)
 	if dagDemo {
 		if err := runDAGDemo(ctx, bus, runID, maxParallel); err != nil {
@@ -551,11 +552,11 @@ func run() int {
 		resolvedWorkDir, runtime.GOOS, time.Now().Format("2006-01-02"))
 	logx.Infof(logCtx, "memory: root=%s data_index=%s injected_chars=%d index_scanned=%d",
 		factStore.Root(), memIndex.Dir(), len(memorySnapshot), indexStats.Scanned)
-	if err := registry.Register(tools.NewMemoryNoteTool(factStore, runID)); err != nil {
+	if err := registry.Register(memory.NewNoteTool(factStore, runID)); err != nil {
 		fmt.Fprintf(os.Stderr, "register memory_note failed: %v\n", err)
 		return 1
 	}
-	if err := registry.Register(tools.NewMemoryRecallTool(memIndex)); err != nil {
+	if err := registry.Register(memory.NewRecallTool(memIndex)); err != nil {
 		fmt.Fprintf(os.Stderr, "register memory_recall failed: %v\n", err)
 		return 1
 	}

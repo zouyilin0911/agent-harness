@@ -286,9 +286,10 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
 | `internal/loop` | ReAct 循环：工具分发、卡死检测、预算、取消 |
 | `internal/memory` | 消息存储（内存 / JSONL） |
 | `internal/sandbox` | 命令执行：白名单、元字符拦截、超时、进程组强杀 |
-| `internal/tools` | 工具注册表与内置工具（read_file / write_file / list_dir / rename_file / delete_file / exec / finish）；危险工具需 Approver |
-| `internal/skills` | 技能加载 / 安装 / `read_skill`：一个目录 = `tool.json` + 脚本 + `SKILL.md` |
-| `internal/mcp` | MCP 客户端：`server.json` 配置、stdio JSON-RPC、`tools/list` → 工具适配 |
+| `internal/tools` | 工具契约（Tool / Registry / Result）+ 内置工具 + 路径作用域（Scopes）；不依赖上层包 |
+| `internal/policy` | 风险校验（Risk / Assessment 三态）与授权链（Authorizer / Engine / GrantStore） |
+| `internal/skills` | 技能加载 / 安装 / `read_skill`：一个目录 = `tool.json` + 脚本 + `SKILL.md`（能力提供方） |
+| `internal/mcp` | MCP 客户端：`server.json` 配置、stdio JSON-RPC、`tools/list` → 工具适配（能力提供方） |
 | `cmd/harness` | 命令行入口 |
 
 ---
@@ -308,7 +309,7 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
   | 数据目录（日志 / 事件） | 只读 | 不让 agent 篡改自己的审计轨迹 |
 
   范围外的路径一律拒绝，错误信息里会列出当前可用目录。
-- **授权链**（`internal/tools/auth.go`）：有副作用的动作统一走
+- **授权链**（`internal/policy`）：有副作用的动作统一走
   `策略 → 已授权 → 自动（`-auto`）→ 人工确认`，工具只调 `authorize`，不自己拼提示语。
   - **风险校验**先决定"能不能做"：越界 / symlink / 写只读目录 → 直接拒绝；
     覆盖、移动、删除、执行自写程序、写软件目录 → 标记风险等级交给授权层。

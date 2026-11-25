@@ -1,4 +1,4 @@
-package tools
+package policy
 
 import "fmt"
 
@@ -66,22 +66,35 @@ func (a Assessment) NeedsApproval() bool { return a.Verdict == VerdictNeedsAppro
 // Denied 报告这次校验是否被硬拒绝。
 func (a Assessment) Denied() bool { return a.Verdict == VerdictDenied }
 
-// assessFileAction 把「作用在哪个 scope + 做什么」映射成三态判定。
+// Target 描述动作落在哪个目录上。用标注结构而不是 tools.Scope：
+// policy 不 import 任何业务包，调用方把 Scope 转成 Target 传进来。
+type Target struct {
+	// Dir 是目录绝对路径，仅用于提示与排错。
+	Dir string
+	// Label 是 workspace / skills / memory / data 之类的标注。
+	Label string
+	// Writable 为 false 时直接硬拒绝。
+	Writable bool
+	// Sensitive 表示软件自己的运行目录：改了会影响下次启动的行为。
+	Sensitive bool
+}
+
+// AssessFile 把「作用在哪个目录 + 做什么」映射成三态判定。
 //
 // 分工：能不能做由这里判（只读目录 / 越界 → Denied）；要不要问交给授权层。
-func assessFileAction(tool string, scope Scope, category RiskCategory, targets []string, reversible bool, summary string) Assessment {
+func AssessFile(tool string, target Target, category RiskCategory, targets []string, reversible bool, summary string) Assessment {
 	risk := Risk{
 		Tool:       tool,
 		Category:   category,
-		Scope:      scope.Label,
+		Scope:      target.Label,
 		Targets:    append([]string(nil), targets...),
 		Reversible: reversible,
 		Summary:    summary,
 	}
-	if !scope.Writable {
-		return Assessment{Verdict: VerdictDenied, Risk: risk, Reason: fmt.Sprintf("%s directory %s is read-only", scope.Label, scope.Dir)}
+	if !target.Writable {
+		return Assessment{Verdict: VerdictDenied, Risk: risk, Reason: fmt.Sprintf("%s directory %s is read-only", target.Label, target.Dir)}
 	}
-	if scope.Sensitive {
+	if target.Sensitive {
 		// 软件自己的目录：改了会影响 agent 下次启动的行为，一律问人。
 		risk.Level = RiskHigh
 		if category == CategoryOverwrite || category == CategoryMove {
@@ -99,8 +112,8 @@ func assessFileAction(tool string, scope Scope, category RiskCategory, targets [
 	return Assessment{Verdict: VerdictSafe, Risk: risk}
 }
 
-// assessExec 评估「执行本轮写出的程序」。
-func assessExec(workspace string, command string) Assessment {
+// AssessExec 评估「执行本轮写出的程序」。
+func AssessExec(workspace string, command string) Assessment {
 	return Assessment{
 		Verdict: VerdictNeedsApproval,
 		Risk: Risk{
@@ -138,9 +151,9 @@ func levelRank(level RiskLevel) int {
 	}
 }
 
-// combineAssessments 合并一个动作涉及的多处 scope（如 rename 的 from/to、
+// Combine 合并一个动作涉及的多处 scope（如 rename 的 from/to、
 // 批量删除的多个路径），取更严的判定，并把目标合到一起。
-func combineAssessments(a, b Assessment) Assessment {
+func Combine(a, b Assessment) Assessment {
 	pick := a
 	takeB := severity(b.Verdict) > severity(a.Verdict) ||
 		(severity(b.Verdict) == severity(a.Verdict) && levelRank(b.Risk.Level) > levelRank(a.Risk.Level))

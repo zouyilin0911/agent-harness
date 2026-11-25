@@ -1,4 +1,4 @@
-package tools
+package policy
 
 import (
 	"context"
@@ -9,14 +9,14 @@ import (
 	"time"
 )
 
-func TestAssessFileAction(t *testing.T) {
-	workspace := Scope{Dir: "/w", Label: ScopeWorkspace, Writable: true}
-	skills := Scope{Dir: "/s", Label: "skills", Writable: true, Sensitive: true}
-	data := Scope{Dir: "/d", Label: "data"}
+func TestAssessFile(t *testing.T) {
+	workspace := Target{Dir: "/w", Label: ScopeWorkspace, Writable: true}
+	skills := Target{Dir: "/s", Label: "skills", Writable: true, Sensitive: true}
+	data := Target{Dir: "/d", Label: "data"}
 
 	cases := []struct {
 		name     string
-		scope    Scope
+		target   Target
 		category RiskCategory
 		verdict  Verdict
 		level    RiskLevel
@@ -31,7 +31,7 @@ func TestAssessFileAction(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := assessFileAction("tool", tc.scope, tc.category, []string{"x"}, true, "do it")
+			got := AssessFile("tool", tc.target, tc.category, []string{"x"}, true, "do it")
 			if got.Verdict != tc.verdict {
 				t.Fatalf("verdict = %v, want %v (%s)", got.Verdict, tc.verdict, got.Reason)
 			}
@@ -48,13 +48,13 @@ func TestAssessFileAction(t *testing.T) {
 	}
 }
 
-func TestCombineAssessmentsTakesStricter(t *testing.T) {
-	workspace := Scope{Dir: "/w", Label: ScopeWorkspace, Writable: true}
-	skills := Scope{Dir: "/s", Label: "skills", Writable: true, Sensitive: true}
+func TestCombineTakesStricter(t *testing.T) {
+	workspace := Target{Dir: "/w", Label: ScopeWorkspace, Writable: true}
+	skills := Target{Dir: "/s", Label: "skills", Writable: true, Sensitive: true}
 
-	safe := assessFileAction("rename_file", workspace, CategoryMove, []string{"/w/a"}, true, "")
-	high := assessFileAction("rename_file", skills, CategoryMove, []string{"/s/a"}, true, "")
-	combined := combineAssessments(safe, high)
+	safe := AssessFile("rename_file", workspace, CategoryMove, []string{"/w/a"}, true, "")
+	high := AssessFile("rename_file", skills, CategoryMove, []string{"/s/a"}, true, "")
+	combined := Combine(safe, high)
 	if combined.Verdict != VerdictNeedsApproval || combined.Risk.Level != RiskHigh {
 		t.Fatalf("combined = %+v, want needs-approval/high", combined)
 	}
@@ -167,22 +167,6 @@ func TestEngineAuditAndHumanGrant(t *testing.T) {
 	}
 }
 
-func TestAuthorizeFallsBackToApprover(t *testing.T) {
-	ctx := WithApprover(context.Background(), func(prompt string) bool {
-		return strings.Contains(prompt, "delete a.txt")
-	})
-	decision := authorize(ctx, Request{Summary: "delete a.txt?", Targets: []string{"a.txt"}})
-	if !decision.Allow || decision.DecidedBy != "human" {
-		t.Fatalf("decision = %+v, want approved", decision)
-	}
-
-	ctxDeny := WithApprover(context.Background(), func(string) bool { return false })
-	decision = authorize(ctxDeny, Request{Summary: "delete a.txt?"})
-	if decision.Allow || decision.Reason != "declined by user" {
-		t.Fatalf("decision = %+v, want declined", decision)
-	}
-}
-
 func TestGrantStorePersistenceAndRevoke(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "approvals.json")
 	store, err := OpenGrantStore(path)
@@ -197,7 +181,6 @@ func TestGrantStorePersistenceAndRevoke(t *testing.T) {
 		t.Fatalf("approvals file not written: %v", err)
 	}
 
-	// 重新打开：持久授权应仍在。
 	reopened, err := OpenGrantStore(path)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
@@ -206,7 +189,6 @@ func TestGrantStorePersistenceAndRevoke(t *testing.T) {
 		t.Fatal("persisted grant not restored")
 	}
 
-	// session 授权不落盘。
 	sessionReq := Request{Tool: "write_file", Category: CategoryWriteSoftware, Scope: "skills", Targets: []string{"/s/x"}}
 	if err := store.Record(sessionReq, Decision{Allow: true, Grant: GrantSession}); err != nil {
 		t.Fatalf("Record session: %v", err)
@@ -215,7 +197,6 @@ func TestGrantStorePersistenceAndRevoke(t *testing.T) {
 		t.Fatal("session grant must not be persisted")
 	}
 
-	// 撤销按目标路径匹配。
 	removed, err := reopened.Revoke("/w/a")
 	if err != nil || removed != 1 {
 		t.Fatalf("Revoke = %d, %v; want 1", removed, err)
@@ -260,56 +241,5 @@ func TestGrantEntryExpiry(t *testing.T) {
 	entry.ExpiresAt = time.Now().Add(time.Hour)
 	if entry.Expired(time.Now()) {
 		t.Fatal("entry should still be valid")
-	}
-}
-
-// -auto 不应该把删除一起放行：删除不可回滚，必须仍走人工确认。
-func TestAutoDoesNotApproveDelete(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	registry := NewRegistry()
-	registry.MustRegister(NewBuiltinSet(root, nil)...)
-	deleteTool, _ := registry.Get("delete_file")
-
-	ctx := WithAuthorizer(context.Background(), &Engine{Auto: true})
-	result := deleteTool.Execute(ctx, map[string]any{"path": "a.txt"})
-	if !result.IsError {
-		t.Fatalf("auto mode deleted a file: %s", result.Content)
-	}
-	if _, err := os.Stat(filepath.Join(root, "a.txt")); err != nil {
-		t.Fatalf("file was deleted under -auto: %v", err)
-	}
-}
-
-// -auto 也不应该放行软件目录里的覆盖写（高风险）。
-func TestAutoDoesNotApproveSoftwareOverwrite(t *testing.T) {
-	workDir := t.TempDir()
-	skillsDir := filepath.Join(t.TempDir(), "skills")
-	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	target := filepath.Join(skillsDir, "SKILL.md")
-	if err := os.WriteFile(target, []byte("doc"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	registry := NewRegistry()
-	registry.MustRegister(NewBuiltinSetWithScopes(workDir, []Scope{
-		{Dir: skillsDir, Label: "skills", Writable: true, Sensitive: true},
-	}, nil)...)
-	writeTool, _ := registry.Get("write_file")
-
-	ctx := WithAuthorizer(context.Background(), &Engine{Auto: true})
-	result := writeTool.Execute(ctx, map[string]any{"path": target, "content": "hacked"})
-	if !result.IsError || !strings.Contains(result.Content, "human confirmation") {
-		t.Fatalf("auto mode overwrote a software file: %q (error=%v)", result.Content, result.IsError)
-	}
-	body, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if string(body) != "doc" {
-		t.Fatalf("file was modified under -auto: %q", body)
 	}
 }

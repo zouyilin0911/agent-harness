@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/tools"
+	"github.com/zouyilin0911/ai_agent/internal/policy"
 )
 
 // resolveApprovalsPath 返回持久授权文件路径：
@@ -29,7 +29,7 @@ func resolveApprovalsPath() (string, error) {
 
 // runApprovalsCommand 处理 -approvals-list / -approvals-revoke 并返回退出码。
 func runApprovalsCommand(list bool, revoke, path string) int {
-	store, err := tools.OpenGrantStore(path)
+	store, err := policy.OpenGrantStore(path)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "open approvals failed: %v\n", err)
 		return 1
@@ -58,7 +58,7 @@ func runApprovalsCommand(list bool, revoke, path string) int {
 	fmt.Printf("approvals  %s\n", path)
 	for _, entry := range entries {
 		expiry := "session"
-		if entry.Grant == tools.GrantAlways {
+		if entry.Grant == policy.GrantAlways {
 			if entry.ExpiresAt.IsZero() {
 				expiry = "always"
 			} else {
