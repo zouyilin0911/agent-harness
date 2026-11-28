@@ -54,9 +54,16 @@ type CompactStats struct {
 	CountAfter   int
 	TokensBefore int
 	TokensAfter  int
+	// Mode 记录这次压缩走的路：fold（append-only 折叠）或 rewrite（整体替换）。
+	Mode string
 }
 
-// Compact 压缩 store 中的历史。store 必须实现 Rewriter，否则返回错误。
+// Compact 压缩 store 中的历史。store 必须实现 Folder（append-only 折叠）
+// 或 Rewriter（整体替换），否则返回错误。
+//
+// 优先走 Folder：原始消息不删除，messages.jsonl 仍是完整流水，
+// Messages() 只在读时投影成「摘要 + 未折叠部分」。Rewriter 作为兜底，
+// 供外部只实现了重写的存储继续可用。
 //
 // 压缩后的结构是：[摘要(user 消息)] + [最近 KeepRecentMessages 条]。
 // 切点会向前推进到非 tool 消息，保证不会出现"孤立的 tool 结果"（OpenAI 协议
@@ -71,9 +78,10 @@ func Compact(ctx context.Context, store Store, policy CompactPolicy) (CompactSta
 	if store == nil {
 		return CompactStats{}, errors.New("memory: store is required")
 	}
-	rewriter, ok := store.(Rewriter)
-	if !ok {
-		return CompactStats{}, errors.New("memory: store does not implement Rewriter, cannot compact")
+	folder, canFold := store.(Folder)
+	rewriter, canRewrite := store.(Rewriter)
+	if !canFold && !canRewrite {
+		return CompactStats{}, errors.New("memory: store implements neither Folder nor Rewriter, cannot compact")
 	}
 	msgs, err := store.Messages(ctx)
 	if err != nil {
@@ -117,21 +125,27 @@ func Compact(ctx context.Context, store Store, policy CompactPolicy) (CompactSta
 	tail := make([]schema.Message, len(msgs)-cut)
 	copy(tail, msgs[cut:])
 
-	out := make([]schema.Message, 0, len(tail)+1)
-	out = append(out, schema.Message{
-		Role:    schema.RoleUser,
-		Content: buildDigest(head, policy),
-	})
-	out = append(out, tail...)
+	digest := buildDigest(head, policy)
+	projected := make([]schema.Message, 0, len(tail)+1)
+	projected = append(projected, schema.Message{Role: schema.RoleUser, Content: digest})
+	projected = append(projected, tail...)
 
-	if err := rewriter.Replace(ctx, out); err != nil {
-		return stats, err
+	if canFold {
+		if err := folder.Fold(ctx, digest, cut); err != nil {
+			return stats, err
+		}
+		stats.Mode = "fold"
+	} else {
+		if err := rewriter.Replace(ctx, projected); err != nil {
+			return stats, err
+		}
+		stats.Mode = "rewrite"
 	}
 
 	stats.Compacted = true
 	stats.Dropped = len(head)
-	stats.CountAfter = len(out)
-	stats.TokensAfter = estimateMessagesTokens(out)
+	stats.CountAfter = len(projected)
+	stats.TokensAfter = estimateMessagesTokens(projected)
 	return stats, nil
 }
 

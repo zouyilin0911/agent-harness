@@ -199,7 +199,7 @@ bash scripts/env-check.sh         # 确认 key 来源与端点可达性（输出
 | --- | --- | --- |
 | **stdout** | 最终回答、任务汇总、本地命令输出（`-skills-list` / `-approvals-list` 等） | 不可关；管道里只拿这些 |
 | **stderr** | ① 工具前后两行 trace；② `logx` 日志（默认 Info）；③ 交互确认提示与错误 | trace 用 `-quiet`；日志用 `2>/dev/null` |
-| **文件**（`-data-dir`，默认 `var/`） | `logs/app.log`（人读，100MB × 7 轮转）、`logs/app.jsonl`（结构化镜像）、`logs/calls.jsonl`（每步 llm / tool / approval）、`runs/<runID>/events.jsonl`（事实源）、`messages.jsonl`（消息快照）、`blobs/<sha256>.txt`（超大工具结果） | 日志文件总在写，不受 `-quiet` 影响 |
+| **文件**（`-data-dir`，默认 `var/`） | `logs/app.log`（人读，100MB × 7 轮转）、`logs/app.jsonl`（结构化镜像）、`logs/calls.jsonl`（每步 llm / tool / approval）、`runs/<runID>/events.jsonl`（事实源）、`messages.jsonl`（消息流水，只追加）+ `messages.jsonl.folds`、`blobs/<sha256>.txt`（超大工具结果） | 日志文件总在写，不受 `-quiet` 影响 |
 
 几个容易踩的点：
 
@@ -245,8 +245,10 @@ bye
 `terminal: enabled=true stdout_tty=... TERM=...`，排查"为什么没颜色"先看它。
 着色只作用于 stderr/stdout，`app.log` 与 `calls.jsonl` 永远是纯文本。
 
-> 上下文满了会自动压缩：单次请求估算达到 `compact_at_tokens`（默认窗口 80%）就丢弃最老的一段历史、
-> 换成一条摘要。压缩不就地改写旧消息——前缀缓存是字节匹配，改写会让命中点永久前移。
+> 上下文满了会自动压缩：单次请求估算达到 `compact_at_tokens`（默认窗口 80%）就把最老的一段历史
+> **折叠**成一条摘要。原始消息一条不删（`messages.jsonl` 仍是完整流水），`Messages()` 读时投影成
+> 「摘要 + 未折叠部分」，折叠记录写在 `messages.jsonl.folds`。压缩不就地改写旧消息——前缀缓存是
+> 字节匹配，改写会让命中点永久前移；折叠只影响这一次的请求前缀，之后保持稳定。
 > 命中率与断裂检测见 [docs/cache-hit-rate-plan.md](docs/cache-hit-rate-plan.md)。
 
 ---
@@ -291,6 +293,7 @@ runlog/ai-agent/                          ← 默认根（仓库内，Windows / 
 └─ var/                                   ← 运行时数据（派生，可整删）
    ├─ runs/<runID>/events.jsonl           ← 事件日志：唯一事实源，可回放
    ├─ runs/<runID>/messages.jsonl         ← 会话记忆：本次会话消息流
+   ├─ runs/<runID>/messages.jsonl.folds   ← 折叠记录 {after, digest}（只追加，读时投影用）
    ├─ index/                              ← 长期记忆派生索引（删掉可重建）
    │  ├─ manifest.json                    ← stat + sha256，增量依据
    │  ├─ postings.json                    ← 倒排索引
@@ -329,7 +332,7 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
 | `llm.response` | 模型返回（内容长度、tool_calls 数、usage、累计 token） |
 | `tool.call` | 工具调用（名字、参数、call_id） |
 | `tool.result` | 工具结果（内容、是否错误、是否截断、是否入库前裁剪） |
-| `memory.compacted` | 历史被压缩（丢弃条数、压缩前后 token） |
+| `memory.compacted` | 历史被折叠（丢弃条数、压缩前后 token、`mode=fold / rewrite`） |
 | `run.finished` | 正常结束（含摘要与统计） |
 | `run.error` | 异常结束（超步数 / 卡死 / 取消 / 超预算 / 超上下文） |
 

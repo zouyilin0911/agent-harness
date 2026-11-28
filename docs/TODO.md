@@ -212,7 +212,7 @@
 - [x] cache break 检测（跌幅 >5% 且 >2000 token）→ warn + `cache_break` 事件字段。
 - [x] `scripts/cache-report.sh`：每步命中率曲线 + 累计 + 断裂点。
 
-### [ ] 14. 压缩改成 append-only + 读时投影（P2.2）
+### [x] 14. 压缩改成 append-only + 读时投影（P2.2）
 
 - **现状**：`Compact()` 用 `Rewriter.Replace` 重写消息数组，压缩那一次前缀必然失效
   （已保证只失效一次、不就地改旧消息）。
@@ -221,8 +221,12 @@
   ——**日志是唯一真源，模型看到的是投影**。
 - **收益**：压缩后原文仍可回溯（排查"为什么模型忘了需求"），且未来可做"按需展开旧区间"。
 - **成本**：memory 接口要加投影层，`JSONLStore` / `MemStore` / recall 索引都要跟着改；影响面最大。
-- **验收**：同一 run 压缩后 `Messages()` 与旧行为等价（条数/内容），但 `messages.jsonl` 里原始条数不减；
-  `memory_recall` 仍能召回被折叠区间的原文。
+- **已落地（2026-11-28）**：新增 `memory.Folder`（`Fold(ctx, digest, folded)`）；
+  `MemStore` / `JSONLStore` 都实现，`Messages()/Len()/EstimateTokens()` 返回投影；
+  折叠记录落 `messages.jsonl.folds`（`{after, digest}`，后写覆盖先写），`messages.jsonl` 保持纯追加。
+  `Compact()` 优先 Folder、`Rewriter` 兜底（`CompactStats.Mode` 记录），loop 的压缩能力检查同步放宽。
+- **验收**：同一 run 压缩后 `Messages()` 与旧行为等价（条数/内容），`messages.jsonl` 原始条数不减，
+  重开进程投影一致，二次折叠承接旧摘要。`memory_recall` 检索的是 facts 目录，压缩从不触碰，因此不受影响。
 
 ### [x] 15. 大工具结果 spill + `read_blob`（P3）
 

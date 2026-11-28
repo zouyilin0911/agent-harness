@@ -107,17 +107,28 @@ you are a minimal ai agent harness running in <绝对路径>. use the provided t
 - `loop.prepareMessages` 的压缩从「最多两轮」改为**单次**：连压两轮等于付两次全价重写。
 - 现在这次改写是唯一一次前缀失效，属于「已知且可预算」的成本。
 
-**P2.2 仍待排期：append-only + 读时投影**
+**P2.2 已落地（2026-11-28）：append-only + 读时投影**
 
 对齐 DSH 的 `surfaceOp: replace` 与"日志是唯一真源"：
 
 ```
-持久化层：原始消息只追加，永不修改
-压缩时：  写一条 memory.compacted 事件（含 digest 文本 + 被折叠的 seq 范围）
-读历史：  Messages() 做投影 = [digest] + [未被折叠的消息]
+持久化层：messages.jsonl 只追加，永不修改；折叠记录单独写 messages.jsonl.folds
+压缩时：  Folder.Fold(digest, folded) —— 只写一条 {after, digest}，不动原始消息
+读历史：  Messages() 做投影 = [digest] + [raw[after:]]
 ```
 
-好处：前缀只在"发生压缩那一次"失效一次，之后新前缀保持稳定；原文仍可回溯（排查"为什么模型忘了需求"时能翻旧账）。代价：memory 接口要加投影逻辑，影响面比 P2.1 大——所以先用 P2.1 止血，再排 P2.2。
+实现要点：
+
+- `memory.Folder` 是新的扩展接口；`MemStore` / `JSONLStore` 都实现它。
+  `Folder` 优先，`Rewriter` 作为外部实现的兜底（`CompactStats.Mode` 记录走了哪条）。
+- 二次压缩时 `after` 按"可见条数 − 1（旧摘要不占原始下标）"累加，
+  新摘要由 `buildDigest` 承接旧摘要内容，语义与 P2.1 等价。
+- 投影后 `Len()` / `EstimateTokens()` 都按可见消息算，loop 的预算判断不变。
+- `Replace` 会清掉 folds 记录，避免旧的 after 把新内容裁掉。
+
+好处：原文可回溯（`messages.jsonl` 永远是完整流水，排查"为什么模型忘了需求"能翻旧账），
+也为将来"按需展开旧区间"留了口子。代价：压缩那一次仍会换掉前缀（摘要顶到最前），
+这一点与 P2.1 相同，无法避免。
 
 **P2.3 已落地：水位从 33% 提到 70%**
 

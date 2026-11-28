@@ -528,8 +528,9 @@ func (e *Engine) prepareMessages(ctx context.Context) ([]schema.Message, int, in
 		return messages, len(history), estimated, nil
 	}
 
-	_, supportsRewrite := e.memory.(memory.Rewriter)
-	if !supportsRewrite {
+	_, canFold := e.memory.(memory.Folder)
+	_, canRewrite := e.memory.(memory.Rewriter)
+	if !canFold && !canRewrite {
 		logx.Warnf(e.logCtxOrBackground(), "context at %d tokens but memory store does not support compaction", estimated)
 		return messages, len(history), estimated, nil
 	}
@@ -554,8 +555,9 @@ func (e *Engine) prepareMessages(ctx context.Context) ([]schema.Message, int, in
 		"tokens_before": stats.TokensBefore,
 		"tokens_after":  stats.TokensAfter,
 		"keep_recent":   e.compactKeepRecent,
+		"mode":          stats.Mode,
 	})
-	logx.Infof(e.logCtxOrBackground(), "compacted history: %d -> %d messages, %d -> %d tokens (next request pays one full-price prefill: the prefix is rewritten)",
+	logx.Infof(e.logCtxOrBackground(), "compacted history: %d -> %d messages, %d -> %d tokens (appended a fold record; the next request still pays one full-price prefill because the digest moves to the front)",
 		stats.CountBefore, stats.CountAfter, stats.TokensBefore, stats.TokensAfter)
 
 	history, err = e.memory.Messages(ctx)

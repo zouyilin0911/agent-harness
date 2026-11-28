@@ -2,6 +2,9 @@ package loop
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -175,4 +178,107 @@ func TestEngineFailsWhenContextExceedsLimit(t *testing.T) {
 	if result == nil || result.FinishReason != "context limit exceeded" {
 		t.Fatalf("result = %+v", result)
 	}
+}
+
+// 压缩必须留在「追加」一侧：messages.jsonl 的原始条数不减少，
+// 模型看到的是投影（摘要 + 未折叠部分）。这样事后还能回放完整会话。
+func TestCompactionKeepsRawMessagesOnDisk(t *testing.T) {
+	root := t.TempDir()
+	bus := event.NewBus()
+	sink := event.NewMemorySink()
+	bus.AddSink(sink)
+
+	path := filepath.Join(t.TempDir(), "runs", "run-append", "messages.jsonl")
+	store, err := memory.NewJSONLStore(path)
+	if err != nil {
+		t.Fatalf("NewJSONLStore: %v", err)
+	}
+	ctx := context.Background()
+	const seeded = 6
+	// 每条 ≈250 token，6 条约 1500，稳稳越过 1200 的压缩水位。
+	for i := 0; i < seeded; i++ {
+		if err := store.Append(ctx, schema.Message{Role: schema.RoleUser, Content: strings.Repeat("q", 1000)}); err != nil {
+			t.Fatalf("seed append: %v", err)
+		}
+	}
+
+	provider := &captureProvider{replies: []*llm.Response{{Message: schema.Message{Role: schema.RoleAssistant, Content: "done"}}}}
+	registry := tools.NewRegistry()
+	registry.MustRegister(tools.NewBuiltinSet(root, nil)...)
+
+	engine, err := New(Options{
+		RunID:             "run-append",
+		AgentID:           "main",
+		Model:             "capture",
+		SystemPrompt:      "sys",
+		Provider:          provider,
+		Tools:             registry,
+		Memory:            store,
+		Bus:               bus,
+		MaxSteps:          2,
+		ContextLimit:      4000,
+		CompactAtTokens:   1200,
+		CompactKeepRecent: 2,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, err := engine.Run(ctx, "final task"); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	// 磁盘上仍是全部原始消息（种子 + 本轮 user + assistant 回复）。
+	raw := readJSONLines(t, path)
+	if len(raw) < seeded+1 {
+		t.Fatalf("raw messages = %d lines, want >= %d (append-only)", len(raw), seeded+1)
+	}
+	// 可见的必须是投影：比原始条数少，且首条是摘要。
+	visible, err := store.Messages(ctx)
+	if err != nil {
+		t.Fatalf("Messages: %v", err)
+	}
+	if len(visible) >= len(raw) {
+		t.Fatalf("visible = %d, raw = %d: compaction did not project anything", len(visible), len(raw))
+	}
+	if !strings.HasPrefix(visible[0].Content, "[earlier conversation compacted") {
+		t.Fatalf("projected head is not the digest: %q", visible[0].Content)
+	}
+
+	var mode string
+	for _, ev := range sink.Events() {
+		if ev.Kind != schema.KindMemoryCompacted {
+			continue
+		}
+		var data map[string]any
+		if err := json.Unmarshal(ev.Data, &data); err != nil {
+			t.Fatalf("decode event: %v", err)
+		}
+		if got, _ := data["mode"].(string); got != "" {
+			mode = got
+		}
+	}
+	if mode != "fold" {
+		t.Fatalf("memory.compacted mode = %q, want fold", mode)
+	}
+	// fold 记录与消息分离：原始流水里不应出现折叠记录。
+	for _, line := range raw {
+		if strings.Contains(line, `"after"`) {
+			t.Fatalf("fold record leaked into messages.jsonl: %s", line)
+		}
+	}
+}
+
+func readJSONLines(t *testing.T, path string) []string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var out []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) != "" {
+			out = append(out, line)
+		}
+	}
+	return out
 }
