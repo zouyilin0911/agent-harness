@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -194,4 +195,11 @@ func envFileCandidates(explicit string) []string {
 		add(p)
 	}
 	return out
+}
+
+// envNotice 生成会话级环境信息。主 agent 与子 agent 共用一份，
+// 保证它只出现在首条 user 消息里，不污染跨会话共享的 SystemPrompt。
+func envNotice(workDir string) string {
+	return fmt.Sprintf("<environment>\ncwd: %s\nplatform: %s\ndate: %s\n</environment>",
+		workDir, runtime.GOOS, time.Now().Format("2006-01-02"))
 }

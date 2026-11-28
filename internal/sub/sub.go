@@ -26,12 +26,15 @@ type Config struct {
 	// AgentID 可由调用方预先生成，便于在 agent.spawned 事件中使用；为空时自动生成。
 	AgentID      string
 	SystemPrompt string
-	Provider     llm.Provider
-	Bus          *event.Bus
-	Tools        *tools.Registry // 调用方保证已移除 spawn_agent
-	Temperature  float64
-	MaxSteps     int
-	MaxTokens    int
+	// EnvNotice 是会话级环境信息（cwd / platform / date），注入首条 user 消息，
+	// 与主 agent 一致：SystemPrompt 是跨会话共享的前缀，里面不能有随会话变化的值。
+	EnvNotice   string
+	Provider    llm.Provider
+	Bus         *event.Bus
+	Tools       *tools.Registry // 调用方保证已移除 spawn_agent
+	Temperature float64
+	MaxSteps    int
+	MaxTokens   int
 	// 以下为可选项，零值使用 loop 的默认值。
 	ContextLimit      int
 	CompactAtTokens   int
@@ -106,6 +109,7 @@ func Run(ctx context.Context, cfg Config, task string) Result {
 		ParentAgentID:     parent,
 		Model:             cfg.Provider.Name(),
 		SystemPrompt:      cfg.SystemPrompt,
+		EnvNotice:         cfg.EnvNotice,
 		Provider:          cfg.Provider,
 		Tools:             cfg.Tools,
 		Memory:            memory.NewMemStore(),

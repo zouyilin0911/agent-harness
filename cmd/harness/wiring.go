@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"time"
 
 	"github.com/zouyilin0911/ai_agent/internal/blob"
 	"github.com/zouyilin0911/ai_agent/internal/capability"
@@ -281,8 +279,7 @@ func buildAgent(o options, s settings, cfg config.Config, lay layout, rt *runtim
 	if err != nil {
 		return nil, err
 	}
-	envNotice := fmt.Sprintf("<environment>\ncwd: %s\nplatform: %s\ndate: %s\n</environment>",
-		lay.workDir, runtime.GOOS, time.Now().Format("2006-01-02"))
+	envNotice := envNotice(lay.workDir)
 	logx.Infof(rt.logCtx, "memory: root=%s data_index=%s injected_chars=%d index_scanned=%d",
 		mem.factStore.Root(), mem.index.Dir(), injectedChars, mem.stats.Scanned)
 
@@ -356,7 +353,7 @@ func newSpawnTool(o options, s settings, cfg config.Config, lay layout, rt *runt
 			roleName = "generalist"
 		}
 		childID := sub.NextAgentID("main")
-		childPrompt := fmt.Sprintf("you are a sub-agent with role %s running in %s. you have an isolated context; use the provided tools, then call finish with a concise summary. all file paths are relative to the working directory and must not escape it.%s", roleName, lay.workDir, networkGuidance(serverTools))
+		childPrompt := spawnChildPrompt(roleName, networkGuidance(serverTools))
 		emitAgentEvent := func(kind schema.EventKind, data map[string]any) {
 			if err := rt.bus.Emit(schema.Event{
 				RunID:   rt.runID,
@@ -380,6 +377,7 @@ func newSpawnTool(o options, s settings, cfg config.Config, lay layout, rt *runt
 			ParentAgentID:     "main",
 			AgentID:           childID,
 			SystemPrompt:      childPrompt,
+			EnvNotice:         envNotice(lay.workDir),
 			Provider:          provider,
 			Bus:               rt.bus,
 			Tools:             ts.registry.Without(tools.SpawnAgentToolName),

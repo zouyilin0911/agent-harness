@@ -95,7 +95,8 @@ func runDAGMode(
 				},
 			}})
 		}
-		childPrompt := fmt.Sprintf("you are a sub-agent for task %s (%s) running in %s. use the provided tools, then call finish with a concise summary. all file paths are relative to the working directory and must not escape it.", t.ID, t.Subject, workDir)
+		// 前缀不含 cwd（见 childprompt.go）：工作目录走 EnvNotice。
+		childPrompt := dagChildPrompt(string(t.ID), t.Subject)
 		if skillSection != "" {
 			childPrompt += "\n\n" + skillSection
 		}
@@ -104,6 +105,7 @@ func runDAGMode(
 			ParentAgentID: "main",
 			AgentID:       childID,
 			SystemPrompt:  childPrompt,
+			EnvNotice:     envNotice(workDir),
 			Provider:      childProvider,
 			Bus:           bus,
 			Tools:         childTools,

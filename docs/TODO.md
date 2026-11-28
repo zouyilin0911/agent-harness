@@ -247,14 +247,18 @@
   H1 需要**改造前**的对照，得 `git stash` 回到 P1 之前跑一次（或 checkout 旧 tag）。
 - **注意**：fake provider 恒为 0%，只能验流程不能验效果。
 
-### [ ] 17. 子 agent 的 prompt 去掉 workDir
+### [x] 17. 子 agent 的 prompt 去掉 workDir
 
 - **现状**：`cmd/harness/dag.go` 的 `childPrompt` 仍 `fmt.Sprintf` 了 `workDir`，
   没走主 agent 的 `EnvNotice` 机制。
 - **影响**：子 agent 是独立前缀、生命周期短，比主 agent 轻；但跨会话无法复用，
   且与主 agent 的约定不一致（后人容易照抄错的）。
 - **做法**：`sub.Config` 增 `EnvNotice`，childPrompt 只留身份与任务，cwd 走首条 user 消息。
-- **验收**：DAG 跑通；两次不同 cwd 的子 agent 请求，工具声明 + 身份段前缀字节一致。
+- **已落地（2026-11-28）**：`sub.Config` 增 `EnvNotice`，`loop.Options` 原样透传；
+  新增 `cmd/harness/childprompt.go` 集中两个子 agent 前缀（`dagChildPrompt` / `spawnChildPrompt`），
+  两者都不接受 workDir 参数；cwd 统一由 `envNotice(workDir)` 注入首条 user 消息，
+  与主 agent 共用同一个 helper。
+- **验收**：DAG 冒烟通过；测试断言同一任务的前缀在不同 cwd 下逐字节相同，且不含 cwd 字符串。
 
 ---
 
