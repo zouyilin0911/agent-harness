@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/zouyilin0911/ai_agent/internal/config"
+	"github.com/zouyilin0911/ai_agent/internal/loop"
 )
 
 // loadConfig 合并三层配置：config.json → 环境变量 → 显式 flag。
@@ -56,7 +57,14 @@ func loadConfig(o options, explicit map[string]bool) (config.Config, error) {
 	if explicit["mcp-home"] {
 		override.Harness.MCPHome = o.mcpHome
 	}
-	return config.Merge(cfg, override), nil
+	merged := config.Merge(cfg, override)
+
+	// 只改窗口时，压缩水位按同一比例（默认 80%）跟随：
+	// 否则 `-context-limit 800000` 会沿用配置里的 96K 水位，压得过勤、每次都在重写历史。
+	if explicit["context-limit"] && !explicit["compact-tokens"] && merged.Harness.ContextLimit > 0 {
+		merged.Harness.CompactAtTokens = int(float64(merged.Harness.ContextLimit) * loop.DefaultCompactThreshold)
+	}
+	return merged, nil
 }
 
 // settings 是配置里与本次运行相关的标量；flag 没显式给时以它为准。

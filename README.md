@@ -121,8 +121,8 @@ export LLM_MODEL=deepseek-chat
 | `-recall` | 空 | 按关键词检索长期记忆后退出 |
 | `-max-steps` | 16 | 最大轮次 |
 | `-max-tokens` | 2000000 | 整轮 run 的**累计** token 预算（0 = 不限） |
-| `-context-limit` | 120000 | **单次请求**上下文估算上限（模型窗口闸，超了直接报错） |
-| `-compact-tokens` | 96000 | 单次请求估算超过该值就压缩历史（成本闸；默认 = 窗口 80%） |
+| `-context-limit` | 120000 | **单次请求**上下文估算上限（模型窗口闸）；只改它时压缩水位按 80% 自动跟随 |
+| `-compact-tokens` | 96,000 | 单次请求估算超过该值就压缩历史（成本闸；不给则取窗口 80%） |
 | `-tool-result-chars` | 6000 | 单条工具结果写入 memory 前的裁剪长度 |
 | `-web-search` | `deepseek` | 服务端联网工具：`deepseek`（免费）或 `off` |
 | `-dag` | false | 用 planner 拆任务、并行子 agent、汇总（super agent） |
