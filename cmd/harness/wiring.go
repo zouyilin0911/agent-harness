@@ -172,13 +172,14 @@ type toolset struct {
 }
 
 // buildToolset 装配内置工具、技能与 MCP，并拼出 prompt 附加段。
-func buildToolset(ctx context.Context, o options, lay layout, rt *runtimeState) (*toolset, error) {
+func buildToolset(ctx context.Context, o options, cfg config.Config, lay layout, rt *runtimeState) (*toolset, error) {
 	policyCfg := sandbox.DefaultPolicy()
 	policyCfg.WorkDir = lay.workDir
-	runner, err := sandbox.NewLocalRunner(policyCfg)
+	runner, isolation, err := buildRunner(rt.logCtx, cfg.Sandbox, policyCfg)
 	if err != nil {
 		return nil, fmt.Errorf("init sandbox failed: %w", err)
 	}
+	logx.Infof(rt.logCtx, "sandbox: backend=%s timeout=%s max_output=%dB", isolation, policyCfg.Timeout, policyCfg.MaxOutputBytes)
 
 	// 软件自己的运行目录单独放行：技能与记忆可读写（覆盖/移动/删除要人工确认），
 	// 日志与事件目录只读——agent 不该篡改自己的审计轨迹。

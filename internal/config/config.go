@@ -22,8 +22,25 @@ const (
 type Config struct {
 	LLM     LLMConfig     `json:"llm"`
 	Harness HarnessConfig `json:"harness"`
+	Sandbox SandboxConfig `json:"sandbox"`
 
 	keySource string
+}
+
+// SandboxConfig 选择命令执行后端。
+//
+// 默认 local：白名单 + 超时 + 进程组强杀，没有隔离——README 里写明了它不是安全边界。
+// namespaces：Linux 用户/挂载/PID/网络命名空间 + tmpfs 遮罩，需要内核允许
+// 非特权 user namespace（WSL 可用；Arch/Hardened 或容器里常被禁用）。
+type SandboxConfig struct {
+	// Backend 取 local | namespaces；空值等同 local。
+	Backend string `json:"backend"`
+	// Network 仅对 namespaces 生效：true 表示保留宿主网络（默认断网）。
+	Network bool `json:"network"`
+	// MaskPaths 覆盖默认遮罩列表（默认见 sandbox.DefaultMaskPaths）。
+	MaskPaths []string `json:"mask_paths"`
+	// FallbackLocal 表示命名空间不可用时是否回退到 local；nil 视为 true。
+	FallbackLocal *bool `json:"fallback_local"`
 }
 
 // LLMConfig 是模型网关配置。
@@ -101,6 +118,7 @@ func Default() Config {
 			SkillsDir:         "skills",
 			MCPDir:            ".mcp",
 		},
+		Sandbox: SandboxConfig{Backend: "local"},
 	}
 }
 
@@ -219,6 +237,18 @@ func Merge(base, override Config) Config {
 	}
 	if override.Harness.MCPHome != "" {
 		out.Harness.MCPHome = override.Harness.MCPHome
+	}
+	if override.Sandbox.Backend != "" {
+		out.Sandbox.Backend = override.Sandbox.Backend
+	}
+	if override.Sandbox.Network {
+		out.Sandbox.Network = true
+	}
+	if override.Sandbox.MaskPaths != nil {
+		out.Sandbox.MaskPaths = append([]string(nil), override.Sandbox.MaskPaths...)
+	}
+	if override.Sandbox.FallbackLocal != nil {
+		out.Sandbox.FallbackLocal = override.Sandbox.FallbackLocal
 	}
 	if override.keySource != "" {
 		out.keySource = override.keySource

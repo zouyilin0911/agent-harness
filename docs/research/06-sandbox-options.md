@@ -45,6 +45,12 @@
 | cgroup | `stat -fc %T /sys/fs/cgroup` | `tmpfs`（**非** cgroup2 unified） | cgroup v2 风格的资源限制在 WSL 内不完全一致，容器内测资源配额要在真 Linux 上复核 |
 | 宿主资源 | `nproc` / `free -m` | 16 vCPU / 15.9 GiB RAM / `D:\` 剩 84G | 够跑 1~3 个并发沙箱 |
 
+**2026-11-29 追加实测**：`/dev/kvm` 在、但当前 uid 无写权限（`KVM_NOT_WRITABLE`，
+用户不在 kvm 组），所以 microVM 路线在本机暂时跑不起来；`unshare -U -r -m -n -p -f` 可用，
+但 userns 内 bind mount 宿主 `/usr` 报 EPERM（`remount /` 同样 permission denied），
+因此落地实现选择了「userns + tmpfs 遮罩」而不是 chroot/bwrap 的 allowlist 挂载。
+见 `internal/sandbox/jail.go`。
+
 **一句话结论**：这台机器上"跑容器"当前是**关闭状态**（Docker daemon 没起），但**不是不可用**——Docker Desktop 一句话能拉起。而 **microVM 路线（KVM 在位）反而是开箱可用度更高的**。这个反直觉结论直接影响了第 4 节的推荐。
 
 ---

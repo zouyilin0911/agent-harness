@@ -268,7 +268,13 @@
 
 ## P1（A 档剩余）
 
-- [ ] 沙箱真隔离：microsandbox（Go SDK，microVM，无 daemon）
+- [x] **沙箱隔离（namespace 档，2026-11-29）**：`sandbox.backend=namespaces` 走
+  `unshare --user --map-root-user --mount --pid --fork --mount-proc --kill-child --net`：
+  空 netns（断网）、PID 隔离、敏感路径用空 tmpfs 遮罩；`local` 仍是默认（行为不变）。
+  `fallback_local` 在 user ns 不可用时回退并 Warn，不静默降级。
+- [ ] **microsandbox（microVM 档）未做**：本机 `/dev/kvm` 存在但当前用户无写权限
+  （`KVM_NOT_WRITABLE`），microVM 起不来；接口已就位（`sandbox.Runner`/`ArgvRunner`
+  + `buildRunner`），拿到 kvm 权限后只改组合根。
 - [ ] Langfuse 自托管部署（镜像通道已卡，需先解决 registry）+ OTLP 接入
 - [ ] 断点恢复：事件回放 + 幂等重放（事件溯源已有，缺 checkpoint）
 - [ ] 评测集：replay 驱动的回归集（改 prompt/循环可量化对比）

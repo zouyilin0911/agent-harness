@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zouyilin0911/ai_agent/internal/sandbox"
 )
@@ -336,5 +338,50 @@ func TestListDirIncludesMetadata(t *testing.T) {
 	}
 	if !strings.Contains(res.Content, "sub/\t-\td") {
 		t.Fatalf("expected sub/ with size=- and mode starting d, got:\n%s", res.Content)
+	}
+}
+
+// 配了命名空间后端时，exec 工具必须真的把命令放进隔离环境里跑，
+// 而不是绕过 runner 直接本地执行。
+func TestExecUsesJailRunnerWhenConfigured(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("namespace isolation is linux-only")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := sandbox.ProbeJail(ctx, ""); err != nil {
+		t.Skipf("user namespaces unavailable: %v", err)
+	}
+
+	root := t.TempDir()
+	secret := t.TempDir()
+	if err := os.WriteFile(filepath.Join(secret, "key.txt"), []byte("TOPSECRET"), 0o600); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+
+	policy := sandbox.DefaultPolicy()
+	policy.WorkDir = root
+	policy.Timeout = 15 * time.Second
+	jail, err := sandbox.NewJailRunner(sandbox.JailConfig{Policy: policy, MaskPaths: []string{secret}})
+	if err != nil {
+		t.Fatalf("NewJailRunner: %v", err)
+	}
+
+	var execTool Tool
+	for _, tool := range NewBuiltinSet(root, jail) {
+		if tool.Name() == "exec" {
+			execTool = tool
+		}
+	}
+	if execTool == nil {
+		t.Fatal("exec not registered")
+	}
+
+	res := execTool.Execute(ctx, map[string]any{"command": "pwd"})
+	if res.IsError {
+		t.Fatalf("exec pwd failed: %s", res.Content)
+	}
+	if !strings.Contains(res.Content, filepath.Base(root)) {
+		t.Fatalf("pwd output = %q, want the jail workdir", res.Content)
 	}
 }

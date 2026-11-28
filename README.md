@@ -155,6 +155,8 @@ bash scripts/env-check.sh         # 确认 key 来源与端点可达性（输出
 | `-mcp-force` | false | 安装时覆盖同名服务器 |
 | `-auto` | false | 自动放行低风险可回滚动作；删除 / 执行 / 网络 / 写软件目录仍需确认 |
 | `-policy` | 空 | 策略文件路径（默认 `~/.ai_agent/policy.json`）：allow / deny / ask 规则 |
+| `-sandbox` | 空（local） | 命令沙箱后端：`local` 或 `namespaces`（详见「命令沙箱」） |
+| `-sandbox-network` | false | 仅 `namespaces`：保留宿主网络，默认是断网的空 netns |
 | `-approvals-list` | false | 列出已授予的授权（会话 + 持久），完成后退出 |
 | `-approvals-revoke` | 空 | 按 key / 工具名 / 目标路径撤销授权，完成后退出 |
 | `-verbose` | false | 在 trace 之上叠加原始事件行，并把 logx 升到 Debug（调试用） |
@@ -385,9 +387,52 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
 
 MCP 工具统一是 `mcp_<server>_<tool>`，与前缀隔离，不会和内置名冲突。
 
+## 命令沙箱（隔离后端）
+
+`exec` 与 learned tool 都经同一个 runner 执行，由 `sandbox.backend` 选择后端：
+
+| 后端 | 隔离内容 | 代价 | 适用 |
+| --- | --- | --- | --- |
+| `local`（默认） | **无隔离**：白名单 + 元字符拦截 + 超时 + 进程组强杀 | 0 | 本机自用、调试；行为与以前完全一致 |
+| `namespaces` | Linux user/mount/PID/net 命名空间：**断网**（只有 lo）、看不到宿主进程、敏感路径用空 tmpfs 盖住、超时后整组强杀 | 依赖内核允许非特权 user namespace（WSL 可用） | 要跑不完全可信的命令时 |
+
+```bash
+harness -interactive -dir var/sandboxes/chat -sandbox namespaces
+harness -sandbox namespaces -sandbox-network   # 保留宿主网络（默认是空 netns）
+```
+
+配置文件对应：
+
+```json
+{
+  "sandbox": {
+    "backend": "namespaces",
+    "network": false,
+    "mask_paths": ["/srv/other-project"],
+    "fallback_local": true
+  }
+}
+```
+
+`mask_paths` 为空数组表示"用默认遮罩"（不提供"全部关闭"的开关，避免静默削弱隔离）。
+
+默认遮罩（只遮敏感项，**不遮整个 `/home`**——工作区和 go 缓存都在里面）：
+`~/.ssh` `~/.aws` `~/.gnupg` `~/.docker` `~/.kube` `~/.netrc` `~/.npmrc`、
+`/root`、`/mnt`、`/media`、docker socket、`/dev/kvm`。
+
+三条实现约束值得记住：
+
+1. **工作区优先**：遮罩路径若是工作区的祖先（比如工作区就在 `/mnt/d/...`），该项自动让路，
+   否则 `chdir` 进去就是空 tmpfs。
+2. **回退要出声**：`fallback_local`（默认 true）在 user namespace 不可用时回退 `local`，
+   但会打 Warn 并在启动日志写明 `backend=local (fallback: …)`，不允许静默降级。
+3. **microVM 未接入**：`/dev/kvm` 在本机存在但当前用户无写权限（`KVM_NOT_WRITABLE`），
+   microsandbox 一类的 microVM 后端暂时跑不起来；接口（`sandbox.Runner`/`ArgvRunner`）
+   已就位，接入时只改组合根。
+
 ## 安全边界（v0 的已知限制）
 
-- 沙箱是**本机进程 + 白名单 + 元字符拦截**，不是容器隔离。不可信代码不要交给它。
+- 默认后端的沙箱是**本机进程 + 白名单 + 元字符拦截**，不是容器隔离；需要隔离请显式开 `-sandbox namespaces`。
 - 命令只允许单条简单命令（禁止 `; & | < > $ \` ( ) { }` 与换行），需要写文件请用 `write`。
 - 文件工具限制在**工作区 + 软件运行目录**内：相对路径只在工作区解析，绝对路径必须落在某个放行目录里，
   `..` 与符号链接逃逸会被拒绝。放行目录与写权限：

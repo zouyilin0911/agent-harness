@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -118,87 +117,19 @@ func validateCommand(command string) error {
 func (r *LocalRunner) Run(ctx context.Context, command string) (Result, error) {
 	command = strings.TrimSpace(command)
 	result := Result{Command: command}
-	if command == "" {
-		return result, errors.New("sandbox: command must not be empty")
-	}
-	if err := validateCommand(command); err != nil {
+	if err := checkStringCommand(r.policy, command); err != nil {
 		return result, err
 	}
-	first := strings.Fields(command)[0]
-	// 首词必须是裸命令名：禁止 ./go、/usr/bin/go 之类通过 base 匹配绕过白名单。
-	if strings.ContainsAny(first, `/\`) || first != filepath.Base(first) {
-		return result, fmt.Errorf("sandbox: command path %q is not allowed; use a bare command name", first)
-	}
-	base := filepath.Base(first)
-	// 字符串入口永不接受 shell：否则 `sh -c "rm -rf x"` 不含元字符，能直接绕过白名单。
-	if isShell(base) {
-		return result, fmt.Errorf("sandbox: shell %q is not allowed on the string entrypoint, write a script and use an argv tool instead", base)
-	}
-	if !r.allowedString(base) {
-		return result, fmt.Errorf("sandbox: command %q is not in whitelist %v", base, r.policy.AllowedCommands)
-	}
 
-	start := time.Now()
-	runCtx, cancel := context.WithTimeout(ctx, r.policy.Timeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(runCtx, "sh", "-c", command)
-	if r.policy.WorkDir != "" {
-		cmd.Dir = r.policy.WorkDir
-	}
-	applyGitEnv(cmd, r.policy.WorkDir)
-	// Setpgid 让命令及其子进程进入独立进程组，超时时可整组杀掉。
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Start(); err != nil {
-		return result, fmt.Errorf("sandbox: failed to start command: %w", err)
-	}
-
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-
-	var waitErr error
-	select {
-	case waitErr = <-done:
-	case <-runCtx.Done():
-		// 先杀整个进程组，再等待回收，避免留下 sleep 之类的子进程。
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	workDir := r.policy.WorkDir
+	return runProcess(ctx, r.policy.Timeout, r.policy.MaxOutputBytes, command, func(runCtx context.Context) *exec.Cmd {
+		c := exec.CommandContext(runCtx, "sh", "-c", command)
+		if workDir != "" {
+			c.Dir = workDir
 		}
-		waitErr = <-done
-		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			result.Duration = time.Since(start)
-			result.Stdout, _ = truncateUTF8(stdout.String(), r.policy.MaxOutputBytes)
-			result.Stderr, _ = truncateUTF8(stderr.String(), r.policy.MaxOutputBytes)
-			return result, fmt.Errorf("sandbox: command %q timed out after %s", command, r.policy.Timeout)
-		}
-		result.Duration = time.Since(start)
-		result.Stdout, _ = truncateUTF8(stdout.String(), r.policy.MaxOutputBytes)
-		result.Stderr, _ = truncateUTF8(stderr.String(), r.policy.MaxOutputBytes)
-		return result, fmt.Errorf("sandbox: command %q was canceled: %w", command, runCtx.Err())
-	}
-
-	result.Duration = time.Since(start)
-	var stdoutTrunc, stderrTrunc bool
-	result.Stdout, stdoutTrunc = truncateUTF8(stdout.String(), r.policy.MaxOutputBytes)
-	result.Stderr, stderrTrunc = truncateUTF8(stderr.String(), r.policy.MaxOutputBytes)
-	result.Truncated = stdoutTrunc || stderrTrunc
-
-	if waitErr != nil {
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
-			result.ExitCode = exitErr.ExitCode()
-			if runCtx.Err() != nil {
-				return result, fmt.Errorf("sandbox: command %q timed out or was canceled: %w", command, runCtx.Err())
-			}
-			return result, nil
-		}
-		return result, fmt.Errorf("sandbox: command %q failed: %w", command, waitErr)
-	}
-	return result, nil
+		applyGitEnv(c, workDir)
+		return c
+	})
 }
 
 // RunArgv 直接执行 argv（不经 sh -c），stdin 原样传给子进程。
@@ -209,88 +140,28 @@ func (r *LocalRunner) RunArgv(ctx context.Context, argv []string, stdin []byte, 
 	}
 	command := strings.Join(argv, " ")
 	result := Result{Command: command}
-	base := filepath.Base(argv[0])
-	if isShell(base) {
-		return result, fmt.Errorf("sandbox: shell %q is not allowed on the argv entrypoint, ship a script instead", base)
-	}
-	for _, a := range argv[1:] {
-		// 解释器的 -c/-e 等价于"执行一段代码"，绕过了 entry 的白名单语义。
-		if a == "-c" || a == "-e" {
-			return result, fmt.Errorf("sandbox: flag %q is not allowed in argv entrypoint", a)
-		}
-	}
-	if !r.allowedArgv(base) {
-		return result, fmt.Errorf("sandbox: command %q is not in argv whitelist %v", base, r.policy.ArgvAllowedCommands)
+	if err := checkArgvCommand(r.policy, argv); err != nil {
+		return result, err
 	}
 	if timeout <= 0 {
 		timeout = r.policy.Timeout
 	}
 
-	start := time.Now()
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
-	if workDir != "" {
-		cmd.Dir = workDir
-	} else if r.policy.WorkDir != "" {
-		cmd.Dir = r.policy.WorkDir
-	}
 	effectiveWorkDir := workDir
 	if effectiveWorkDir == "" {
 		effectiveWorkDir = r.policy.WorkDir
 	}
-	applyGitEnv(cmd, effectiveWorkDir)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Start(); err != nil {
-		return result, fmt.Errorf("sandbox: failed to start command: %w", err)
-	}
-
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-
-	var waitErr error
-	select {
-	case waitErr = <-done:
-	case <-runCtx.Done():
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	return runProcess(ctx, timeout, r.policy.MaxOutputBytes, command, func(runCtx context.Context) *exec.Cmd {
+		c := exec.CommandContext(runCtx, argv[0], argv[1:]...)
+		if effectiveWorkDir != "" {
+			c.Dir = effectiveWorkDir
 		}
-		waitErr = <-done
-		result.Duration = time.Since(start)
-		result.Stdout, _ = truncateUTF8(stdout.String(), r.policy.MaxOutputBytes)
-		result.Stderr, _ = truncateUTF8(stderr.String(), r.policy.MaxOutputBytes)
-		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			return result, fmt.Errorf("sandbox: command %q timed out after %s", command, timeout)
+		applyGitEnv(c, effectiveWorkDir)
+		if stdin != nil {
+			c.Stdin = bytes.NewReader(stdin)
 		}
-		return result, fmt.Errorf("sandbox: command %q was canceled: %w", command, runCtx.Err())
-	}
-
-	result.Duration = time.Since(start)
-	var stdoutTrunc, stderrTrunc bool
-	result.Stdout, stdoutTrunc = truncateUTF8(stdout.String(), r.policy.MaxOutputBytes)
-	result.Stderr, stderrTrunc = truncateUTF8(stderr.String(), r.policy.MaxOutputBytes)
-	result.Truncated = stdoutTrunc || stderrTrunc
-
-	if waitErr != nil {
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
-			result.ExitCode = exitErr.ExitCode()
-			if runCtx.Err() != nil {
-				return result, fmt.Errorf("sandbox: command %q timed out or was canceled: %w", command, runCtx.Err())
-			}
-			return result, nil
-		}
-		return result, fmt.Errorf("sandbox: command %q failed: %w", command, waitErr)
-	}
-	return result, nil
+		return c
+	})
 }
 
 // applyGitEnv 阻止 git 向上发现仓库，并禁止交互式凭据提示。
@@ -307,22 +178,70 @@ func applyGitEnv(cmd *exec.Cmd, workDir string) {
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 }
 
-func (r *LocalRunner) allowedString(command string) bool {
-	for _, allowed := range r.policy.AllowedCommands {
-		if command == allowed {
+// checkStringCommand 是字符串入口的统一校验，local 与 jail 两个后端共用。
+//
+// 顺序有讲究：先拒元字符，再拒带路径的命令名，再拒 shell，最后查白名单——
+// 这样报错总是说"最具体的那条违规"，而不是笼统的 not in whitelist。
+func checkStringCommand(p Policy, command string) error {
+	if command == "" {
+		return errors.New("sandbox: command must not be empty")
+	}
+	if err := validateCommand(command); err != nil {
+		return err
+	}
+	first := strings.Fields(command)[0]
+	// 首词必须是裸命令名：禁止 ./go、/usr/bin/go 之类通过 base 匹配绕过白名单。
+	if strings.ContainsAny(first, `/\`) || first != filepath.Base(first) {
+		return fmt.Errorf("sandbox: command path %q is not allowed; use a bare command name", first)
+	}
+	base := filepath.Base(first)
+	// 字符串入口永不接受 shell：否则 `sh -c "rm -rf x"` 不含元字符，能直接绕过白名单。
+	if isShell(base) {
+		return fmt.Errorf("sandbox: shell %q is not allowed on the string entrypoint, write a script and use an argv tool instead", base)
+	}
+	if !allowedCommandName(p, base) {
+		return fmt.Errorf("sandbox: command %q is not in whitelist %v", base, p.AllowedCommands)
+	}
+	return nil
+}
+
+// checkArgvCommand 是 argv 入口的统一校验，local 与 jail 两个后端共用。
+func checkArgvCommand(p Policy, argv []string) error {
+	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+		return errors.New("sandbox: argv must not be empty")
+	}
+	base := filepath.Base(argv[0])
+	if isShell(base) {
+		return fmt.Errorf("sandbox: shell %q is not allowed on the argv entrypoint, ship a script instead", base)
+	}
+	for _, a := range argv[1:] {
+		// 解释器的 -c/-e 等价于"执行一段代码"，绕过了 entry 的白名单语义。
+		if a == "-c" || a == "-e" {
+			return fmt.Errorf("sandbox: flag %q is not allowed in argv entrypoint", a)
+		}
+	}
+	if !allowedArgvName(p, base) {
+		return fmt.Errorf("sandbox: command %q is not in argv whitelist %v", base, p.ArgvAllowedCommands)
+	}
+	return nil
+}
+
+func allowedCommandName(p Policy, name string) bool {
+	for _, allowed := range p.AllowedCommands {
+		if name == allowed {
 			return true
 		}
 	}
 	return false
 }
 
-func (r *LocalRunner) allowedArgv(command string) bool {
-	list := r.policy.ArgvAllowedCommands
+func allowedArgvName(p Policy, name string) bool {
+	list := p.ArgvAllowedCommands
 	if len(list) == 0 {
-		list = r.policy.AllowedCommands
+		list = p.AllowedCommands
 	}
 	for _, allowed := range list {
-		if command == allowed {
+		if name == allowed {
 			return true
 		}
 	}

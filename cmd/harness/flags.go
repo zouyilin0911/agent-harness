@@ -59,12 +59,14 @@ type options struct {
 	approvalsRevoke string
 
 	// 授权与 provider
-	autoApprove   bool
-	configPath    string
-	policyPath    string
-	envFile       string
-	modelOverride string
-	webSearch     string
+	autoApprove    bool
+	configPath     string
+	policyPath     string
+	sandboxBackend string
+	sandboxNetwork bool
+	envFile        string
+	modelOverride  string
+	webSearch      string
 
 	// 输出
 	colorMode string
@@ -105,6 +107,8 @@ func parseFlags() options {
 	flag.StringVar(&o.approvalsRevoke, "approvals-revoke", "", "revoke approvals by key, tool name or target path, then exit")
 	flag.StringVar(&o.configPath, "config", "", "path to config.json")
 	flag.StringVar(&o.policyPath, "policy", "", "path to policy.json (allow/deny/ask rules; default ~/.ai_agent/policy.json)")
+	flag.StringVar(&o.sandboxBackend, "sandbox", "", "command sandbox backend: local (default) or namespaces (linux user/mount/pid/net isolation)")
+	flag.BoolVar(&o.sandboxNetwork, "sandbox-network", false, "with -sandbox namespaces: keep host networking instead of the default empty netns")
 	flag.StringVar(&o.envFile, "env-file", "", "extra dotenv file to read the API key from")
 	flag.StringVar(&o.modelOverride, "model", "", "override the configured model")
 	flag.BoolVar(&o.learn, "learn", false, "enable the create_tool builtin")

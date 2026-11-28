@@ -57,7 +57,16 @@ func loadConfig(o options, explicit map[string]bool) (config.Config, error) {
 	if explicit["mcp-home"] {
 		override.Harness.MCPHome = o.mcpHome
 	}
+	if explicit["sandbox"] {
+		override.Sandbox.Backend = o.sandboxBackend
+	}
+	// sandbox-network 不放进 override：Merge 只在 true 时覆盖，
+	// 显式 `-sandbox-network=false` 会被配置文件里的 true 吃掉，所以合并后直接写回。
+
 	merged := config.Merge(cfg, override)
+	if explicit["sandbox-network"] {
+		merged.Sandbox.Network = o.sandboxNetwork
+	}
 
 	// 只改窗口时，压缩水位按同一比例（默认 80%）跟随：
 	// 否则 `-context-limit 800000` 会沿用配置里的 96K 水位，压得过勤、每次都在重写历史。

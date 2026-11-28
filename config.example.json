@@ -22,5 +22,11 @@
     "skills_home": "~/.ai_agent/skills",
     "mcp_dir": ".mcp",
     "mcp_home": ""
+  },
+  "sandbox": {
+    "backend": "local",
+    "network": false,
+    "mask_paths": [],
+    "fallback_local": true
   }
 }

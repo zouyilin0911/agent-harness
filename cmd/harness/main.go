@@ -82,7 +82,7 @@ func run() int {
 		return 0
 	}
 
-	ts, err := buildToolset(rt.ctx, o, lay, rt)
+	ts, err := buildToolset(rt.ctx, o, cfg, lay, rt)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		return 1
