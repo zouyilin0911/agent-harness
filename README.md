@@ -199,7 +199,7 @@ bash scripts/env-check.sh         # 确认 key 来源与端点可达性（输出
 | --- | --- | --- |
 | **stdout** | 最终回答、任务汇总、本地命令输出（`-skills-list` / `-approvals-list` 等） | 不可关；管道里只拿这些 |
 | **stderr** | ① 工具前后两行 trace；② `logx` 日志（默认 Info）；③ 交互确认提示与错误 | trace 用 `-quiet`；日志用 `2>/dev/null` |
-| **文件**（`-data-dir`，默认 `var/`） | `logs/app.log`（人读，100MB × 7 轮转）、`logs/app.jsonl`（结构化镜像）、`logs/calls.jsonl`（每步 llm / tool / approval）、`runs/<runID>/events.jsonl`（事实源）、`messages.jsonl`（消息快照） | 日志文件总在写，不受 `-quiet` 影响 |
+| **文件**（`-data-dir`，默认 `var/`） | `logs/app.log`（人读，100MB × 7 轮转）、`logs/app.jsonl`（结构化镜像）、`logs/calls.jsonl`（每步 llm / tool / approval）、`runs/<runID>/events.jsonl`（事实源）、`messages.jsonl`（消息快照）、`blobs/<sha256>.txt`（超大工具结果） | 日志文件总在写，不受 `-quiet` 影响 |
 
 几个容易踩的点：
 
@@ -368,6 +368,7 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
 | `read` | 读文本文件，可按行分页 | `offset` / `limit`（1 基行号，默认 2000 行）；超 1 MiB 截断 |
 | `list` | 列目录，一行一个 `name size mode` | 目录以 `/` 结尾 |
 | `search` | 按正则搜索文件内容，返回 `path:line: text` | 跳过 `.git` / 二进制 / >1 MiB；结果上限 200 |
+| `read_blob` | 按 id 回读被外置的大工具结果 | 超 `-tool-result-chars` 的结果自动落 `runs/<runID>/blobs/` |
 | `write` | 新建或覆盖文件，自动建父目录 | 写软件运行目录需确认 |
 | `edit` | 按 `old_string` → `new_string` 定点替换 | 要求唯一命中；`replace_all` 才能全替换 |
 | `move` | 移动 / 重命名 | 软件目录内移动需确认 |

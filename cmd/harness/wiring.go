@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zouyilin0911/ai_agent/internal/blob"
 	"github.com/zouyilin0911/ai_agent/internal/capability"
 	"github.com/zouyilin0911/ai_agent/internal/config"
 	"github.com/zouyilin0911/ai_agent/internal/event"
@@ -285,6 +286,15 @@ func buildAgent(o options, s settings, cfg config.Config, lay layout, rt *runtim
 	logx.Infof(rt.logCtx, "memory: root=%s data_index=%s injected_chars=%d index_scanned=%d",
 		mem.factStore.Root(), mem.index.Dir(), injectedChars, mem.stats.Scanned)
 
+	// 大工具结果外置：store 与 run 绑定，read_blob 必须一开始就注册（中途加工具会毁前缀缓存）。
+	blobs, err := blob.New(lay.dataDir, rt.runID)
+	if err != nil {
+		return nil, fmt.Errorf("init blob store failed: %w", err)
+	}
+	if err := ts.registry.Register(tools.NewReadBlobTool(blobs)); err != nil {
+		return nil, fmt.Errorf("register read_blob failed: %w", err)
+	}
+
 	if err := ts.registry.Register(memory.NewNoteTool(mem.factStore, rt.runID)); err != nil {
 		return nil, fmt.Errorf("register memory_note failed: %w", err)
 	}
@@ -310,6 +320,7 @@ func buildAgent(o options, s settings, cfg config.Config, lay layout, rt *runtim
 		ToolResultChars:   s.toolResultLen,
 		ServerTools:       serverTools,
 		Temperature:       cfg.LLM.Temperature,
+		Blobs:             blobs,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("init engine failed: %w", err)

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zouyilin0911/ai_agent/internal/blob"
 	"github.com/zouyilin0911/ai_agent/internal/event"
 	"github.com/zouyilin0911/ai_agent/internal/llm"
 	"github.com/zouyilin0911/ai_agent/internal/logx"
@@ -62,6 +63,9 @@ type Options struct {
 	ServerTools      []llm.ServerTool
 	Temperature      float64
 	RequestMaxTokens int
+	// Blobs 是可选的工具结果外置存储：超过 ToolResultChars 的结果落盘，
+	// 上下文只留头尾 + read_blob 指针。nil 时退化为就地截断。
+	Blobs *blob.Store
 }
 
 const (
@@ -141,6 +145,7 @@ type Engine struct {
 	compactAt         int
 	compactKeepRecent int
 	toolResultChars   int
+	blobs             *blob.Store
 	serverTools       []llm.ServerTool
 	temperature       float64
 	requestMaxTokens  int
@@ -236,6 +241,7 @@ func New(opts Options) (*Engine, error) {
 		toolResultChars:   toolChars,
 		serverTools:       opts.ServerTools,
 		temperature:       opts.Temperature,
+		blobs:             opts.Blobs,
 		requestMaxTokens:  opts.RequestMaxTokens,
 	}, nil
 }
@@ -446,7 +452,9 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 
 			// 单条工具结果在进入 memory 前先裁剪：read / exec 动辄十几 KB，
 			// 原样落进历史意味着之后每一步都要为它再付一次 token。
-			content, clipped := memory.ClipToolResult(toolResult.Content, e.toolResultChars)
+			// 超阈值的结果落 blob，上下文里只留头尾与指针；
+			// 这样第一次进上下文就是预览，不会事后再改（事后改会破坏前缀缓存）。
+			content, blobID, clipped := memory.Spill(e.blobs, toolResult.Content, e.toolResultChars)
 			e.emit(schema.KindToolResult, map[string]any{
 				"step":      step,
 				"call_id":   call.ID,
@@ -455,6 +463,7 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 				"is_error":  toolResult.IsError,
 				"truncated": toolResult.Truncated,
 				"clipped":   clipped,
+				"blob_id":   blobID,
 			})
 
 			if err := e.memory.Append(ctx, schema.Message{
