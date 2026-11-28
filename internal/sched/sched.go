@@ -78,16 +78,33 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run Runner) (map[bo
 		agentID = "scheduler"
 	}
 
+	// 事件写失败不能静默吞掉：事件流是审计与断点恢复的唯一真源，
+	// 丢一条就等于那一步从未发生。这里记下第一条错误，主循环在
+	// 每次状态推进后检查（对齐 loop 的 H2 修法），不中断正在跑的任务。
+	var emitMu sync.Mutex
+	var emitErr error
 	emit := func(kind schema.EventKind, data map[string]any) {
 		if s.Bus == nil {
 			return
 		}
-		_ = s.Bus.Emit(schema.Event{
+		if err := s.Bus.Emit(schema.Event{
 			RunID:   runID,
 			AgentID: agentID,
 			Kind:    kind,
 			Data:    schema.MarshalData(data),
-		})
+		}); err != nil {
+			emitMu.Lock()
+			if emitErr == nil {
+				emitErr = fmt.Errorf("scheduler: emit %s failed: %w", kind, err)
+			}
+			emitMu.Unlock()
+		}
+	}
+	// emitFailure 返回事件写入的第一条错误（没有则为 nil）。
+	emitFailure := func() error {
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		return emitErr
 	}
 	emitTask := func(kind schema.EventKind, task board.Task, duration time.Duration, err error) {
 		data := map[string]any{
@@ -224,9 +241,17 @@ func (s *Scheduler) Run(ctx context.Context, b *board.Board, run Runner) (map[bo
 				"tasks":       len(b.Tasks()),
 				"duration_ms": time.Since(start).Milliseconds(),
 			})
+			// 事件缺失优先于任务失败上报：失败原因还能从返回值里看到，
+			// 丢事件则意味着事后无法回放这一步。
+			if err := emitFailure(); err != nil {
+				return completed, err
+			}
 			return completed, firstFailure
 		}
 		if len(active) == 0 {
+			if err := emitFailure(); err != nil {
+				return completed, err
+			}
 			return completed, errors.New("board did not settle")
 		}
 

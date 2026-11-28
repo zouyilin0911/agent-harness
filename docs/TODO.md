@@ -273,7 +273,12 @@
 
 ## P2（代码审查 backlog，见 code-review-*.md）
 
-- [ ] sched/super 的 `emit` 事件写失败上抛（对齐 loop 的 H2 修法）
-- [ ] orchestrator 对"绕过 parsePlan 的自定义 planner"也提前校验 blocked_by
-- [ ] JoinAny 的 winner-only `in` 单独测试
-- [ ] `board.Predecessors` 已加（已修）；剩余 low：`positiveInt` 上界、`summarize` 转义、`sub` 零值 footgun
+- [x] sched/super 的 `emit` 事件写失败上抛（对齐 loop 的 H2 修法）——`emitErr` + `emitFailure()`，
+  在 settled / did-not-settle 两个返回点优先上报；不再 `_ =` 丢弃。
+- [x] orchestrator 对"绕过 parsePlan 的自定义 planner"也提前校验 blocked_by——建板后统一校验一次，
+  报错带 step.id（`step "B" blocked_by unknown step "ghost"`），自依赖单独报 `depends on itself`。
+- [x] JoinAny 的 winner-only `in` 单独测试——`TestJoinAnyJoinNodeGetsOnlyWinnerInput`：
+  汇聚节点的 input 只含赢家，被取消的输家不得出现。
+- [x] `board.Predecessors` 已加（已修）；剩余 low：`positiveInt` 上界（已加 `maxPositiveInt`）、
+  `summarize` 转义（改为按内容长度自适应围栏，``` 与 HTML 都无法破坏外层 markdown）、
+  `sub` 零值 footgun（loop 现已按 0=不限处理，`sub.Config` 注释写清 MaxSteps/MaxTokens 语义）。

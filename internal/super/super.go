@@ -81,6 +81,21 @@ func (o *Orchestrator) Run(ctx context.Context, task string) (string, error) {
 		}
 	}
 
+	// board.Add 允许前向声明，所以"依赖了不存在的 step"不会在这里报错，
+	// 要拖到 sched 的 b.Validate 才说 "edge source ... does not exist"，
+	// 而且不带是哪一步写错的上下文。自定义 planner 常常绕过 parsePlan，
+	// 所以引用完整性在这里统一校验一次，报错直接指向 step.id。
+	for _, step := range steps {
+		for _, dep := range step.BlockedBy {
+			if dep == step.ID {
+				return "", fmt.Errorf("super: step %q depends on itself", step.ID)
+			}
+			if !seen[dep] {
+				return "", fmt.Errorf("super: step %q blocked_by unknown step %q", step.ID, dep)
+			}
+		}
+	}
+
 	scheduler := &sched.Scheduler{
 		Bus:     o.Bus,
 		RunID:   o.RunID,
@@ -120,10 +135,42 @@ func summarize(steps []PlanStep, results map[board.TaskID]any) (string, error) {
 		b.WriteString(" [")
 		b.WriteString(step.ID)
 		b.WriteString("]\n")
-		b.WriteString(truncate(extractSummary(result), 600))
+		b.WriteString(fenceSummary(truncate(extractSummary(result), 600)))
 		b.WriteString("\n")
 	}
 	return strings.TrimRight(b.String(), "\n"), nil
+}
+
+// fenceSummary 把子 agent 摘要包进代码块，围栏长度取内容里最长反引号串 +1（至少 3）。
+//
+// 目的：摘要里的 ``` 无法提前闭合围栏，HTML 标签也不会被当成标记渲染。
+// 只加围栏、不改写内容——改内容会让"模型当时到底说了什么"失真。
+func fenceSummary(summary string) string {
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return "```\n(empty)\n```"
+	}
+	fence := strings.Repeat("`", maxBacktickRun(summary)+1)
+	if len(fence) < 3 {
+		fence = "```"
+	}
+	return fence + "\n" + summary + "\n" + fence
+}
+
+// maxBacktickRun 返回内容中最长的连续反引号个数。
+func maxBacktickRun(s string) int {
+	longest, run := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			run++
+			if run > longest {
+				longest = run
+			}
+			continue
+		}
+		run = 0
+	}
+	return longest
 }
 
 func extractSummary(value any) string {

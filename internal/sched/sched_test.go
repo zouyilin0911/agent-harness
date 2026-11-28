@@ -396,3 +396,95 @@ func TestSchedulerSerializesWriteScopeConflicts(t *testing.T) {
 		t.Fatal("overlapping write scopes were not serialized by lower ID first")
 	}
 }
+
+// JoinAny 汇聚节点的 input 只应包含"赢家"的结果：
+// 输家被取消、没有 completed 值，绝不能出现在 in 里（否则下游会拿到 nil 当结果）。
+func TestJoinAnyJoinNodeGetsOnlyWinnerInput(t *testing.T) {
+	b := board.New()
+	for _, task := range []board.Task{{ID: "A"}, {ID: "B"}, {ID: "C"}} {
+		if err := b.Add(task); err != nil {
+			t.Fatalf("Add %s: %v", task.ID, err)
+		}
+	}
+	if err := b.AddEdge("A", "C", board.JoinAny); err != nil {
+		t.Fatalf("AddEdge A->C: %v", err)
+	}
+	if err := b.AddEdge("B", "C", board.JoinAny); err != nil {
+		t.Fatalf("AddEdge B->C: %v", err)
+	}
+
+	var mu sync.Mutex
+	joinInput := map[board.TaskID]any{}
+	bStarted := make(chan struct{})
+	run := func(ctx context.Context, task board.Task, in map[board.TaskID]any) (any, error) {
+		switch task.ID {
+		case "A":
+			<-bStarted // 保证 B 已开跑，才会被 JoinAny 取消
+			return "A-value", nil
+		case "B":
+			close(bStarted)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		default:
+			mu.Lock()
+			for from, value := range in {
+				joinInput[from] = value
+			}
+			mu.Unlock()
+			return "C-value", nil
+		}
+	}
+
+	bus := event.NewBus()
+	bus.AddSink(event.NewMemorySink())
+	s := &Scheduler{MaxParallel: 4, Bus: bus, RunID: "run-winner"}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	completed, err := s.Run(ctx, b, run)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(joinInput) != 1 {
+		t.Fatalf("join input = %v, want only the winner", joinInput)
+	}
+	if got, ok := joinInput["A"]; !ok || got != "A-value" {
+		t.Fatalf("join input[A] = %v (present=%v), want A-value", got, ok)
+	}
+	if _, ok := joinInput["B"]; ok {
+		t.Fatalf("cancelled loser B leaked into join input: %v", joinInput)
+	}
+	if len(completed) != 2 { // A 与 C
+		t.Fatalf("completed = %v, want A and C", completed)
+	}
+}
+
+// 事件写失败必须上抛：事件流是审计与回放的唯一真源，静默丢事件等于假装那一步没发生。
+func TestSchedulerSurfacesEmitFailure(t *testing.T) {
+	b := board.New()
+	if err := b.Add(board.Task{ID: "A"}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+
+	bus := event.NewBus()
+	if err := bus.Close(); err != nil { // 关掉之后每次 Emit 都报 "bus is closed"
+		t.Fatalf("Close: %v", err)
+	}
+
+	s := &Scheduler{Bus: bus, RunID: "run-emit"}
+	completed, err := s.Run(context.Background(), b, func(_ context.Context, _ board.Task, _ map[board.TaskID]any) (any, error) {
+		return "ok", nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "emit") {
+		t.Fatalf("err = %v, want emit failure", err)
+	}
+	// 任务本身跑完了：错误来自事件通道，不是执行失败。
+	if len(completed) != 1 {
+		t.Fatalf("completed = %v, want the task to have finished", completed)
+	}
+	if task, _ := b.Task("A"); task.Status != board.Completed {
+		t.Fatalf("A status = %s, want completed", task.Status)
+	}
+}

@@ -33,8 +33,10 @@ type Config struct {
 	Bus         *event.Bus
 	Tools       *tools.Registry // 调用方保证已移除 spawn_agent
 	Temperature float64
-	MaxSteps    int
-	MaxTokens   int
+	// MaxSteps <= 0 时用 loop 的默认步数（12）；MaxTokens <= 0 表示不限预算
+	// （loop 的语义：0 = 不限，负数归零）。父 agent 要"切一半预算"时显式传值。
+	MaxSteps  int
+	MaxTokens int
 	// 以下为可选项，零值使用 loop 的默认值。
 	ContextLimit      int
 	CompactAtTokens   int
