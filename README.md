@@ -146,7 +146,7 @@ export LLM_MODEL=deepseek-chat
 | `-auto` | false | 自动放行低风险可回滚动作；删除 / 执行 / 写软件目录仍需确认 |
 | `-approvals-list` | false | 列出已授予的授权（会话 + 持久），完成后退出 |
 | `-approvals-revoke` | 空 | 按 key / 工具名 / 目标路径撤销授权，完成后退出 |
-| `-verbose` | false | 额外打印原始事件行到 stderr（调试用） |
+| `-verbose` | false | 在 trace 之上叠加原始事件行，并把 logx 升到 Debug（调试用） |
 | `-quiet` | false | 关闭每步 trace（脚本 / CI 用） |
 | `-color` | `auto` | 终端颜色：`auto`（按 TTY / NO_COLOR）/ `always` / `never` |
 
@@ -177,6 +177,28 @@ export LLM_MODEL=deepseek-chat
 大模型调用本身不打印——每步都打会把真正关心的"agent 动了什么"淹没；
 需要看 `llm.request` / `llm.response` 原文时用 `-verbose`（原始事件行）。
 `-quiet` 关闭这一层；颜色随 `-color`，`NO_COLOR=1` 或重定向到管道时自动变纯文本。
+
+---
+
+## 日志与输出通道
+
+三条通道各管一件事，互不干扰：
+
+| 通道 | 内容 | 关掉的方式 |
+| --- | --- | --- |
+| **stdout** | 最终回答、任务汇总、本地命令输出（`-skills-list` / `-approvals-list` 等） | 不可关；管道里只拿这些 |
+| **stderr** | ① 工具前后两行 trace；② `logx` 日志（默认 Info）；③ 交互确认提示与错误 | trace 用 `-quiet`；日志用 `2>/dev/null` |
+| **文件**（`-data-dir`，默认 `var/`） | `logs/app.log`（人读，100MB × 7 轮转）、`logs/app.jsonl`（结构化镜像）、`logs/calls.jsonl`（每步 llm / tool / approval）、`runs/<runID>/events.jsonl`（事实源）、`messages.jsonl`（消息快照） | 日志文件总在写，不受 `-quiet` 影响 |
+
+几个容易踩的点：
+
+- **`-quiet` 只关 trace，不关 `logx`**：启动时那十来行（`terminal:` / `file scopes:` / `capabilities:` 等）
+  仍会打到 stderr。要完全安静的 stderr 用 `2>/dev/null`，日志依旧落在 `app.log`，事后能查。
+- **`-verbose` 是加不是替**：在 trace 之上再打原始事件行（`event seq=… kind=…`），并把 `logx` 升到 Debug；
+  它不会关掉工具两行，也不会只留日志。
+- **颜色只影响终端**：`app.log` / `calls.jsonl` 永远是纯文本；`NO_COLOR=1` 或重定向到管道时 stderr 自动去色，
+  所以 `grep`/`awk` 处理 stderr 不需要先剥 ANSI。
+- **只想要工具那两行**：`NO_COLOR=1 ... 2>&1 >/dev/null | grep -E '^(→|←)'`。
 
 ---
 
