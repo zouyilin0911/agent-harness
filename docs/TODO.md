@@ -150,10 +150,13 @@
 - 已由 #11 / #12 收口：风险三态校验、授权链、`policy.json`（allow/deny/ask）、网络出站确认。
   遗留的"工具权限标签（Annotations）"并入 #12 的后续项，不再单独跟踪。
 
-### [ ] 9. 凭据处理：脚本不要 source 整个 profile（安全）
+### [x] 9. 凭据处理：脚本不要 source 整个 profile（安全）
 - **根因**：`init-config.sh` / `env-check.sh` / `llm-smoke.sh` / `run-task.sh` 里都写了 `source ~/.zsh_profile`，它会**重新执行** profile 里的 `export HUGGINGFACE_TOKEN=...` 和 `export TOKEN_HUB_APIKEY=...`，于是这两个明文凭据被导入了 shell 环境，进而被安全扫描标记进会话记录。
 - **正解**：harness 二进制其实已经用 `config.ParseEnvFile` **只解析不执行**（正确）；要改的是这些辅助脚本——别 `source`，改用只读单个 key 的方式（或直接交给 harness 的 dotenv 解析）。
-- **额外建议**：把密钥从 `~/.zsh_profile` 挪到 `~/.config/ai-agent/env`（权限 600），profile 里不再放明文；两个 token 建议轮换。
+- **已落地（2026-11-28）**：脚本改用 `scripts/lib-key.sh` 的 `read_secret` / `secret_source`，
+  查找顺序与 harness 的 `config.DefaultEnvFiles` 一致（`~/.config/ai-agent/env` → `~/.zsh_profile` → `~/.profile`），
+  只解析不执行；新增 `scripts/migrate-secrets.sh` 把 key 迁到 600 的 env 文件（不打印值、不改 profile）。
+- **仍需人工**：删除 `~/.zsh_profile` 里的明文行并轮换两个 token（脚本会在末尾提示）。
 
 ### [x] 10. 调用日志：tool 调用与 llm 调用单独记录
 - 已新增 `internal/event/calllog.go`：`var/logs/calls.jsonl`，一行一条，

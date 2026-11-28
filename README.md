@@ -101,6 +101,16 @@ export LLM_API_KEY=sk-xxx
 export LLM_MODEL=deepseek-chat
 ```
 
+密钥文件的查找顺序（harness 与脚本共用）：`~/.config/ai-agent/env` → `~/.zsh_profile` → `~/.profile`，
+只解析不执行。推荐把凭据放在第一个位置（权限 600）：
+
+```bash
+bash scripts/migrate-secrets.sh   # 从 ~/.zsh_profile 迁到 ~/.config/ai-agent/env，只解析不打印
+bash scripts/env-check.sh         # 确认 key 来源与端点可达性（输出脱敏）
+```
+
+`~/.zsh_profile` 里的明文 key 应按已泄露处理：迁完后手工删除对应行并轮换。
+
 也支持 vLLM（`http://127.0.0.1:8000/v1` + `--enable-auto-tool-choice`），详见 [docs/model-setup.md](docs/model-setup.md)。
 
 ---

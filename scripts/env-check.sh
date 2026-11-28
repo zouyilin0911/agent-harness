@@ -13,17 +13,18 @@ else
 fi
 
 echo
-echo "=== 只读 key（脱敏）==="
+echo "=== 只读 key（脱敏，显示来源文件）==="
 for name in TOKEN_HUB_APIKEY HUGGINGFACE_TOKEN TOKEN_HUB_BASE_URL; do
-  val="$(read_profile_key "$name")"
+  val="$(read_secret "$name")"
   if [ -n "$val" ]; then
-    echo "$name: SET (len=${#val})"
+    src="$(secret_source "$name")"
+    echo "$name: SET (len=${#val}, source=${src/#$HOME/~})"
   else
     echo "$name: MISSING"
   fi
 done
 
-KEY="$(read_profile_key TOKEN_HUB_APIKEY)"
+KEY="$(read_secret TOKEN_HUB_APIKEY)"
 if [ -z "$KEY" ]; then
   echo "RESULT: KEY_MISSING"
   exit 1
