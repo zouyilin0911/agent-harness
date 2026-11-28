@@ -73,8 +73,8 @@ go run ./cmd/harness -task "read main.go, fix the failing test, then run go test
   "harness": {
     "max_steps": 16,
     "max_tokens": 2000000,
-    "context_limit": 1000000,
-    "compact_at_tokens": 800000,
+    "context_limit": 120000,
+    "compact_at_tokens": 96000,
     "compact_keep_recent": 10,
     "tool_result_chars": 6000,
     "data_dir": "runlog/ai-agent/var",
@@ -90,7 +90,7 @@ go run ./cmd/harness -task "read main.go, fix the failing test, then run go test
 
 > **两个预算别混用**：`max_tokens` 是整轮 run 的**累计**成本闸（每一步都要重发全量历史，
 > 累计用量通常是单次上下文的十几倍）；`context_limit` 才是**单次请求**的上下文闸，
-> 达到 `compact_at_tokens`（默认取窗口的 80%，1M 窗口即 800K）时会自动压缩历史。详见
+> 达到 `compact_at_tokens`（默认取窗口的 80%，120K 窗口即 96K）时会自动压缩历史。详见
 > [docs/token-budget.md](docs/token-budget.md)。
 
 ### 方式二：环境变量
@@ -121,8 +121,8 @@ export LLM_MODEL=deepseek-chat
 | `-recall` | 空 | 按关键词检索长期记忆后退出 |
 | `-max-steps` | 16 | 最大轮次 |
 | `-max-tokens` | 2000000 | 整轮 run 的**累计** token 预算（0 = 不限） |
-| `-context-limit` | 1000000 | **单次请求**上下文估算上限（模型窗口闸，超了直接报错） |
-| `-compact-tokens` | 800000 | 单次请求估算超过该值就压缩历史（成本闸；默认 = 窗口 80%） |
+| `-context-limit` | 120000 | **单次请求**上下文估算上限（模型窗口闸，超了直接报错） |
+| `-compact-tokens` | 96000 | 单次请求估算超过该值就压缩历史（成本闸；默认 = 窗口 80%） |
 | `-tool-result-chars` | 6000 | 单条工具结果写入 memory 前的裁剪长度 |
 | `-web-search` | `deepseek` | 服务端联网工具：`deepseek`（免费）或 `off` |
 | `-dag` | false | 用 planner 拆任务、并行子 agent、汇总（super agent） |
@@ -226,7 +226,7 @@ bye
 内置命令：`/help`、`/exit`（会二次确认）、`/quit`。空行跳过。
 
 每轮结束都会回显一行当前上下文使用量，例如
-`[context 354/1000000 tokens (0.03%) | cumulative 480]`——左边是**本次请求**装了多少，
+`[context 354/120000 tokens (0.3%) | cumulative 480]`——左边是**本次请求**装了多少，
 右边是整轮 run **累计**花掉多少。非交互模式同样会在总结里打印 `context: ...`。
 
 终端输出默认着色（工具调用青 / LLM 蓝 / 错误整行红 / 警告整行黄 / 调试灰 / 次要信息暗）。

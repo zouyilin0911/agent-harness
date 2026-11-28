@@ -66,8 +66,7 @@ type Options struct {
 
 const (
 	// DefaultContextLimit 是单次请求上下文估算上限的默认值（模型窗口闸）。
-	// 1M 窗口：给 800K 水位留出压缩后继续跑的空间。
-	DefaultContextLimit = 1000000
+	DefaultContextLimit = 120000
 	// DefaultResponseReserveTokens 是没显式配置 RequestMaxTokens 时，为输出预留的空间。
 	DefaultResponseReserveTokens = 8192
 	// DefaultCompactAtTokens 是默认压缩水位的绝对下限（成本闸）。
@@ -75,7 +74,7 @@ const (
 	DefaultCompactAtTokens = 40000
 	// DefaultCompactThreshold 是默认压缩水位占上下文窗口的比例。
 	// 取 0.8：每次压缩都会重写历史、作废该请求的整段前缀缓存，所以水位贴近窗口；
-	// 但也要留出压缩后继续生成的余量，1M 窗口下 800K 触发正合适。
+	// 但也要留出压缩后继续生成的余量（120K 窗口下 96K 触发）。
 	DefaultCompactThreshold = 0.8
 	// DefaultCompactKeepRecent 是压缩后默认保留的最近消息条数。
 	DefaultCompactKeepRecent = 10
