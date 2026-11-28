@@ -68,6 +68,7 @@ type options struct {
 	// 输出
 	colorMode string
 	verbose   bool
+	quiet     bool
 }
 
 // parseFlags 注册并解析全部命令行参数。
@@ -117,7 +118,8 @@ func parseFlags() options {
 	flag.IntVar(&o.toolResultLen, "tool-result-chars", 0, "clip a single tool result before storing it (0 = config/default)")
 	flag.StringVar(&o.webSearch, "web-search", "", "server-side web search: deepseek|off (default from config)")
 	flag.StringVar(&o.colorMode, "color", "auto", "terminal colors: auto|always|never (auto respects TTY and NO_COLOR)")
-	flag.BoolVar(&o.verbose, "verbose", false, "print one-line event summaries to stderr")
+	flag.BoolVar(&o.verbose, "verbose", false, "print raw event lines to stderr (debug)")
+	flag.BoolVar(&o.quiet, "quiet", false, "suppress the per-step trace on stderr (tool calls and llm calls)")
 	flag.Parse()
 
 	return o

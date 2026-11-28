@@ -325,6 +325,7 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			"server_tools":     len(e.serverTools),
 			"estimated_tokens": estimatedTokens,
 			"context_limit":    e.contextLimit,
+			"temperature":      e.temperature,
 		})
 
 		resp, err := e.provider.Chat(ctx, llm.Request{

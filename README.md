@@ -146,8 +146,37 @@ export LLM_MODEL=deepseek-chat
 | `-auto` | false | 自动放行低风险可回滚动作；删除 / 执行 / 写软件目录仍需确认 |
 | `-approvals-list` | false | 列出已授予的授权（会话 + 持久），完成后退出 |
 | `-approvals-revoke` | 空 | 按 key / 工具名 / 目标路径撤销授权，完成后退出 |
-| `-verbose` | false | 每步事件摘要打到 stderr |
+| `-verbose` | false | 额外打印原始事件行到 stderr（调试用） |
+| `-quiet` | false | 关闭每步 trace（脚本 / CI 用） |
 | `-color` | `auto` | 终端颜色：`auto`（按 TTY / NO_COLOR）/ `always` / `never` |
+
+---
+
+## 终端输出（每一步）
+
+默认把每一步压成一行打到 **stderr**（stdout 只留最终回答与汇总，管道不受污染）：
+
+```
+· #1 deepseek-chat msgs=2 est=255 ctx=120K tools=11 temp=0.2
+· #1 in=120 out=40 cache=0% cum=160
+→ list {"path":"."}
+← list ok 17B 0ms
+→ write {"content":"hello harness\n","path":"hello.txt"}
+← write ok 26B 0ms
+· #2 deepseek-chat msgs=4 est=263 ctx=120K tools=11 temp=0.2
+```
+
+| 符号 | 含义 |
+| --- | --- |
+| `· #N ...` | 第 N 步的大模型调用：模型名、消息数、估算 token、上下文上限、工具数、温度 |
+| `· #N in=/out=/cache=` | 该步实际用量：输入、输出、命中率；`cum=` 是整轮累计 |
+| `→ tool {args}` | 工具调用（参数压成单行，超长截断） |
+| `← tool ok 1.2KB 12ms` | 工具返回：状态、输出字节、耗时；`clipped` / `truncated` 会标出来 |
+| `? approval allow/deny` | 授权决策及其来源（policy / grant / auto / human） |
+| `[agent-id]` 前缀 | 子 agent（DAG / spawn）的调用 |
+
+`-quiet` 关闭这一层；`-verbose` 在它之上再叠加原始事件 JSON。颜色随 `-color`，
+`NO_COLOR=1` 或重定向到管道时自动变纯文本。
 
 ---
 

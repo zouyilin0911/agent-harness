@@ -89,6 +89,11 @@ func openRuntime(o options, cfg config.Config, lay layout) (*runtimeState, error
 		return nil, fmt.Errorf("init call log sink failed: %w", err)
 	}
 	bus.AddSink(callsSink)
+	// 默认把「每一步」压成一行打到 stderr：工具调用与关键大模型参数。
+	// -quiet 关掉（脚本/CI），-verbose 额外叠加原始事件行（调试）。
+	if !o.quiet {
+		bus.AddSink(newTraceSink(os.Stderr))
+	}
 	if o.verbose {
 		bus.AddSink(&verboseSink{})
 	}
