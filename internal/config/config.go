@@ -49,7 +49,7 @@ type HarnessConfig struct {
 	MaxTokens int `json:"max_tokens"`
 	// ContextLimit 是单次请求的上下文估算上限（模型窗口闸）。
 	ContextLimit int `json:"context_limit"`
-	// CompactAtTokens 是压缩触发水位（成本闸），默认 84000（120K 窗口的 70%）。
+	// CompactAtTokens 是压缩触发水位（成本闸），默认 800000（1M 窗口的 80%）。
 	// 不建议设得过低：每次压缩都会重写历史，导致该请求的前缀缓存全部失效，
 	// 压得太勤反而更贵（Codex 的 auto_compact_limit 也是这个教训）。
 	// 它通常远小于 ContextLimit：前者是「模型装不下」，后者是「再大就不划算」。
@@ -89,10 +89,10 @@ func Default() Config {
 		Harness: HarnessConfig{
 			MaxSteps:     16,
 			MaxTokens:    2000000,
-			ContextLimit: 120000,
+			ContextLimit: 1000000,
 			// 压缩即一次前缀重写（缓存全失效），所以水位要贴近窗口而不是保守压低。
-			// 84K = 120K 的 70%，给输出和摘要留 30%。
-			CompactAtTokens:   84000,
+			// 800K = 1M 的 80%，给压缩后的继续生成留 20%。
+			CompactAtTokens:   800000,
 			CompactKeepRecent: 10,
 			ToolResultChars:   6000,
 			DataDir:           "var",

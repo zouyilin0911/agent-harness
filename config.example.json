@@ -11,8 +11,8 @@
   "harness": {
     "max_steps": 16,
     "max_tokens": 2000000,
-    "context_limit": 120000,
-    "compact_at_tokens": 84000,
+    "context_limit": 1000000,
+    "compact_at_tokens": 800000,
     "compact_keep_recent": 10,
     "tool_result_chars": 6000,
     "data_dir": "runlog/ai-agent/var",
