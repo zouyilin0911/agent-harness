@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/zouyilin0911/ai_agent/internal/logx"
+	"github.com/zouyilin0911/ai_agent/internal/termio"
 )
 
 // printReindex 输出索引重建统计（-reindex）。
@@ -38,8 +39,17 @@ func runChat(rt *runtimeState, ts *toolset, env *agentEnv, lay layout) int {
 	err := runInteractive(rt.ctx, func(ctx context.Context, line string) (string, error) {
 		resetTurnTools(ts.builtins)       // 只重置本轮状态（write/exec 关联）
 		grantDeletions(ts.builtins, line) // 用户明确再提路径才解除会话级删除拒绝
-		result, runErr := env.engine.Run(ctx, line)
+		// 每轮可被单独取消：第一次 Ctrl+C 只打断这一轮，会话继续。
+		turnCtx, cancelTurn := context.WithCancel(ctx)
+		disarm := rt.ir.ArmTurn(cancelTurn)
+		result, runErr := env.engine.Run(turnCtx, line)
+		disarm()
+		cancelTurn()
+
 		if runErr != nil {
+			if turnCtx.Err() != nil && ctx.Err() == nil {
+				return termio.Warn("[interrupted] this turn was canceled; the session is still alive (type another task or /exit)"), nil
+			}
 			return "", runErr
 		}
 		if result == nil {

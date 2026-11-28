@@ -52,6 +52,27 @@ func confirmAuthorization(scanner *bufio.Scanner, stdout io.Writer) authorizatio
 	}
 }
 
+// scanLine 读一行输入；ctx 取消时立即返回，避免 REPL 卡在 Scan() 上。
+// 残留的读 goroutine 会在进程退出时一起结束（每次只在等待输入时才会启动一个）。
+func scanLine(ctx context.Context, scanner *bufio.Scanner) (line string, ok bool, err error) {
+	type result struct {
+		line string
+		ok   bool
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		ok := scanner.Scan()
+		done <- result{line: scanner.Text(), ok: ok, err: scanner.Err()}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", false, nil
+	case res := <-done:
+		return res.line, res.ok, res.err
+	}
+}
+
 // runInteractive 运行交互式对话循环。stdin 一行一行读，stdout 输出结果。
 // 历史由调用方（engine 的 memory）维护，这里只负责读写循环。
 // auth 提供授权链（策略 / 已授权 / 自动 / 人工）；nil 时只保留人工确认。
@@ -68,17 +89,25 @@ func runInteractive(ctx context.Context, turn turnFunc, stdin io.Reader, stdout 
 	ask := confirmAuthorization(scanner, stdout)
 	for {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			fmt.Fprintln(stdout, "bye")
+			return nil
 		}
 		fmt.Fprint(stdout, termio.Success("> "))
-		if !scanner.Scan() {
-			if err := scanner.Err(); err != nil {
-				return fmt.Errorf("read stdin: %w", err)
+		// 读 stdin 放在 goroutine 里，这样空闲时按 Ctrl+C 能立刻退出，
+		// 而不是一直卡在 Scan() 上等下一个回车。
+		line, ok, err := scanLine(ctx, scanner)
+		if err != nil {
+			return fmt.Errorf("read stdin: %w", err)
+		}
+		if !ok {
+			if ctx.Err() != nil {
+				fmt.Fprintln(stdout, "bye")
+				return nil
 			}
 			fmt.Fprintln(stdout, "bye")
 			return nil
 		}
-		line := strings.TrimSpace(scanner.Text())
+		line = strings.TrimSpace(line)
 		switch line {
 		case "":
 			continue

@@ -4,11 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/zouyilin0911/ai_agent/internal/capability"
@@ -56,7 +54,7 @@ func openMemory(lay layout, reindex bool) (*memoryEnv, error) {
 type runtimeState struct {
 	logCtx     context.Context
 	ctx        context.Context
-	stop       context.CancelFunc
+	ir         *interrupts
 	bus        *event.Bus
 	runID      string
 	eventsPath string
@@ -98,13 +96,15 @@ func openRuntime(o options, cfg config.Config, lay layout) (*runtimeState, error
 		bus.AddSink(&verboseSink{})
 	}
 
-	ctx, stop := signal.NotifyContext(logCtx, os.Interrupt, syscall.SIGTERM)
+	// Ctrl+C：交互模式下第一次只取消当前轮，第二次退出；空闲时直接退出。
+	ir := newInterrupts(logCtx, os.Stderr)
+	ctx := ir.ctx
 
 	// 授权链：策略 → 已授权（会话/持久）→ 自动（-auto）→ 人工确认。
 	// 工具只调用 tools.Authorize，不关心决策来自哪一环；每次决策都进 calls.jsonl。
 	grants, err := policy.OpenGrantStore(lay.approvalsPath)
 	if err != nil {
-		stop()
+		ir.Close()
 		bus.Close()
 		return nil, fmt.Errorf("init approvals failed: %w", err)
 	}
@@ -132,7 +132,7 @@ func openRuntime(o options, cfg config.Config, lay layout) (*runtimeState, error
 	return &runtimeState{
 		logCtx:     logCtx,
 		ctx:        ctx,
-		stop:       stop,
+		ir:         ir,
 		bus:        bus,
 		runID:      runID,
 		eventsPath: eventSink.Path(),
@@ -147,7 +147,7 @@ func (r *runtimeState) close() {
 		return
 	}
 	r.closed = true
-	r.stop()
+	r.ir.Close()
 	r.bus.Close()
 	_ = logx.Close()
 }
