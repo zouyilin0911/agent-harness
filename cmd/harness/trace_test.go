@@ -12,7 +12,7 @@ import (
 )
 
 // stripANSI 去掉 termio 的颜色转义，断言只看文本。
-var ansiPattern = regexp.MustCompile("\x1b\\[[0-9;]*m")
+var ansiPattern = regexp.MustCompile("\\x1b\\[[0-9;]*m")
 
 func stripANSI(s string) string { return ansiPattern.ReplaceAllString(s, "") }
 
@@ -25,57 +25,47 @@ func traceEvent(t *testing.T, kind schema.EventKind, data map[string]any) schema
 	return schema.Event{RunID: "r1", AgentID: "main", Kind: kind, Time: time.Now(), Data: raw}
 }
 
-func TestTraceSinkRendersToolAndLLMLines(t *testing.T) {
+// 工具调用前后各一行：→ tool {args} / ← tool ok size dur。
+func TestTraceSinkRendersToolCallAndResult(t *testing.T) {
 	var buf bytes.Buffer
 	sink := newTraceSink(&buf)
 
-	events := []schema.Event{
-		traceEvent(t, schema.KindToolCall, map[string]any{
-			"step": 1, "call_id": "c1", "tool": "read",
-			"arguments": json.RawMessage(`{"path":"a.txt"}`),
-		}),
-		traceEvent(t, schema.KindToolResult, map[string]any{
-			"step": 1, "call_id": "c1", "tool": "read", "content": strings.Repeat("x", 2048),
-		}),
-		traceEvent(t, schema.KindLLMRequest, map[string]any{
-			"step": 2, "model": "deepseek-chat", "message_count": 12,
-			"estimated_tokens": 8100, "context_limit": 120000, "tool_count": 10, "temperature": 0.7,
-		}),
-		traceEvent(t, schema.KindLLMResponse, map[string]any{
-			"step": 2,
-			"usage": map[string]any{
-				"prompt_tokens": 8000, "completion_tokens": 312, "total_tokens": 8312,
-				"cached_tokens": 5000,
-			},
-			"cumulative_tokens": 41000, "cache_hit_percent": 62.5,
-		}),
-	}
-	for _, ev := range events {
-		if err := sink.Emit(ev); err != nil {
-			t.Fatalf("emit %s: %v", ev.Kind, err)
-		}
-	}
+	sink.Emit(traceEvent(t, schema.KindToolCall, map[string]any{
+		"step": 1, "call_id": "c1", "tool": "read",
+		"arguments": json.RawMessage(`{"path":"a.txt"}`),
+	}))
+	sink.Emit(traceEvent(t, schema.KindToolResult, map[string]any{
+		"step": 1, "call_id": "c1", "tool": "read", "content": strings.Repeat("x", 2048),
+	}))
 
 	out := stripANSI(buf.String())
-	for _, want := range []string{
-		"→ read",
-		`{"path":"a.txt"}`,
-		"← read",
-		"2.0KB",
-		"#2 deepseek-chat",
-		"msgs=12",
-		"est=8.1K",
-		"ctx=120K",
-		"tools=10",
-		"temp=0.7",
-		"in=8K",
-		"out=312",
-		"cache=62.5%",
-		"cum=41K",
-	} {
+	for _, want := range []string{"→ read", `{"path":"a.txt"}`, "← read", "ok", "2.0KB"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("trace missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "#1") {
+		t.Fatalf("llm-style step line leaked into trace:\n%s", out)
+	}
+}
+
+// 普通的大模型调用不打印：llm.request / llm.response 必须完全没有输出。
+func TestTraceSinkSilentOnLLMEvents(t *testing.T) {
+	var buf bytes.Buffer
+	sink := newTraceSink(&buf)
+
+	sink.Emit(traceEvent(t, schema.KindLLMRequest, map[string]any{
+		"step": 1, "model": "deepseek-chat", "message_count": 12,
+		"estimated_tokens": 8100, "context_limit": 120000, "tool_count": 11, "temperature": 0.2,
+	}))
+	sink.Emit(traceEvent(t, schema.KindLLMResponse, map[string]any{
+		"step": 1, "usage": map[string]any{"prompt_tokens": 8000, "completion_tokens": 120},
+		"cumulative_tokens": 8120, "cache_hit_percent": 62.5,
+	}))
+	sink.Emit(traceEvent(t, schema.KindMemoryCompacted, map[string]any{"dropped": 4}))
+
+	if buf.Len() != 0 {
+		t.Fatalf("llm events must stay silent, got:\n%s", buf.String())
 	}
 }
 
@@ -100,15 +90,21 @@ func TestTraceSinkShowsToolErrors(t *testing.T) {
 	}
 }
 
-func TestTraceSinkMarksChildAgents(t *testing.T) {
+func TestTraceSinkShowsApprovalAndChildAgent(t *testing.T) {
 	var buf bytes.Buffer
 	sink := newTraceSink(&buf)
-	ev := traceEvent(t, schema.KindToolCall, map[string]any{"call_id": "c1", "tool": "list"})
-	ev.AgentID = "main-sub-1"
-	sink.Emit(ev)
 
-	if !strings.Contains(buf.String(), "[main-sub-1]") {
-		t.Fatalf("child agent prefix missing:\n%s", buf.String())
+	approval := traceEvent(t, schema.KindApprovalDecision, map[string]any{
+		"tool": "delete", "allow": false, "decided_by": "human", "grant": "session",
+	})
+	approval.AgentID = "main-sub-1"
+	sink.Emit(approval)
+
+	out := stripANSI(buf.String())
+	for _, want := range []string{"[main-sub-1]", "approval deny", "tool=delete", "by=human", "grant=session"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("trace missing %q:\n%s", want, out)
+		}
 	}
 }
 

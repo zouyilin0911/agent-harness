@@ -152,31 +152,31 @@ export LLM_MODEL=deepseek-chat
 
 ---
 
-## 终端输出（每一步）
+## 终端输出（工具调用）
 
-默认把每一步压成一行打到 **stderr**（stdout 只留最终回答与汇总，管道不受污染）：
+默认只在**工具调用前后各打一行**到 stderr（stdout 只留最终回答与汇总，管道不受污染）：
 
 ```
-· #1 deepseek-chat msgs=2 est=255 ctx=120K tools=11 temp=0.2
-· #1 in=120 out=40 cache=0% cum=160
 → list {"path":"."}
 ← list ok 17B 0ms
 → write {"content":"hello harness\n","path":"hello.txt"}
 ← write ok 26B 0ms
-· #2 deepseek-chat msgs=4 est=263 ctx=120K tools=11 temp=0.2
+→ exec {"command":"go test ./..."}
+← exec ERROR 143B 412ms
+  go: cannot find main module: go.mod file not found
 ```
 
 | 符号 | 含义 |
 | --- | --- |
-| `· #N ...` | 第 N 步的大模型调用：模型名、消息数、估算 token、上下文上限、工具数、温度 |
-| `· #N in=/out=/cache=` | 该步实际用量：输入、输出、命中率；`cum=` 是整轮累计 |
-| `→ tool {args}` | 工具调用（参数压成单行，超长截断） |
-| `← tool ok 1.2KB 12ms` | 工具返回：状态、输出字节、耗时；`clipped` / `truncated` 会标出来 |
-| `? approval allow/deny` | 授权决策及其来源（policy / grant / auto / human） |
+| `→ tool {args}` | 调用前：工具名与参数（压成单行，超 110 字符截断） |
+| `← tool ok 1.2KB 12ms` | 返回后：状态、输出字节、耗时；`clipped` / `truncated` 会标出来 |
+| `← tool ERROR …` + 缩进行 | 失败时额外回显错误首行（只一行，不刷屏） |
+| `? approval allow/deny tool=… by=…` | 授权决策与来源（policy / grant / auto / human），只有需要授权的动作才出现 |
 | `[agent-id]` 前缀 | 子 agent（DAG / spawn）的调用 |
 
-`-quiet` 关闭这一层；`-verbose` 在它之上再叠加原始事件 JSON。颜色随 `-color`，
-`NO_COLOR=1` 或重定向到管道时自动变纯文本。
+大模型调用本身不打印——每步都打会把真正关心的"agent 动了什么"淹没；
+需要看 `llm.request` / `llm.response` 原文时用 `-verbose`（原始事件行）。
+`-quiet` 关闭这一层；颜色随 `-color`，`NO_COLOR=1` 或重定向到管道时自动变纯文本。
 
 ---
 
