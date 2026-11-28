@@ -17,7 +17,10 @@ import (
 	"github.com/zouyilin0911/ai_agent/internal/sandbox"
 )
 
-const maxReadBytes = 1 << 20 // 1 MiB
+const (
+	maxReadBytes = 1 << 20 // 1 MiB：单次 read / edit 的字节上限
+	maxReadLines = 2000    // read 默认返回的最大行数：按行分页，避免一次灌满窗口
+)
 
 // turnState 是本轮对话的共享状态，串起 write 与 exec：
 // agent 本轮写出的文件，在执行引用到它的命令前必须人工确认。
@@ -107,6 +110,7 @@ func NewBuiltinSetWithScopes(workDir string, extra []Scope, runner sandbox.Runne
 		newWriteToolWithScopes(scopes, state),
 		newEditToolWithScopes(scopes, state),
 		newListToolWithScopes(scopes),
+		newSearchToolWithScopes(scopes),
 		newMoveToolWithScopes(scopes),
 		newDeleteToolWithScopes(scopes),
 		newExecToolWithScope(runner, state, scopes.Primary().Label),
@@ -133,6 +137,28 @@ func (finishTool) Execute(_ context.Context, args map[string]any) Result {
 		}
 	}
 	return Result{Content: summary, Data: map[string]any{"finished": true}}
+}
+
+// intArgDefault 取一个可选整数参数；缺省时返回 def。
+func intArgDefault(args map[string]any, key string, def int) (int, error) {
+	raw, ok := args[key]
+	if !ok || raw == nil {
+		return def, nil
+	}
+	switch value := raw.(type) {
+	case float64:
+		return int(value), nil
+	case int:
+		return value, nil
+	case json.Number:
+		parsed, err := value.Int64()
+		if err != nil {
+			return 0, fmt.Errorf("argument %s must be an integer", key)
+		}
+		return int(parsed), nil
+	default:
+		return 0, fmt.Errorf("argument %s must be an integer", key)
+	}
 }
 
 func stringArg(args map[string]any, key string) (string, error) {
