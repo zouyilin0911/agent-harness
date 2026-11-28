@@ -61,6 +61,7 @@ type options struct {
 	// 授权与 provider
 	autoApprove   bool
 	configPath    string
+	policyPath    string
 	envFile       string
 	modelOverride string
 	webSearch     string
@@ -103,6 +104,7 @@ func parseFlags() options {
 	flag.BoolVar(&o.approvalsList, "approvals-list", false, "list granted approvals (session + persisted), then exit")
 	flag.StringVar(&o.approvalsRevoke, "approvals-revoke", "", "revoke approvals by key, tool name or target path, then exit")
 	flag.StringVar(&o.configPath, "config", "", "path to config.json")
+	flag.StringVar(&o.policyPath, "policy", "", "path to policy.json (allow/deny/ask rules; default ~/.ai_agent/policy.json)")
 	flag.StringVar(&o.envFile, "env-file", "", "extra dotenv file to read the API key from")
 	flag.StringVar(&o.modelOverride, "model", "", "override the configured model")
 	flag.BoolVar(&o.learn, "learn", false, "enable the create_tool builtin")

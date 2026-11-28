@@ -4,6 +4,17 @@
 > 记录缓存命中率的剩余步骤），P2 是代码审查 backlog。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成。
 
+## 本轮完成（2026-11-28）
+
+- [x] **#5 Ctrl+C 两次退出**：交互模式第一次只取消当前轮（会话保留），第二次退出；
+  空闲时 Ctrl+C 立即退出（REPL 读 stdin 改到 goroutine，不再卡在 `Scan()`）。
+- [x] **#8 权限系统收口**：网络出站纳入授权链（`category=network` / high），
+  静态策略从代码内 API 变成 `policy.json`（`-policy` 可指定）。
+- [x] **#12 授权抽离收尾**：网络出站 + `policy.json` 两项补齐；子 agent 仍共享同一授权链。
+- [x] **文件工具能力**：`read` 支持 `offset` / `limit` 按行分页；新增 `search`（正则 + glob，
+  跳过 `.git` / 二进制 / >1 MiB）；`edit` 走 overwrite 判定（11-26 完成）。
+- [x] 工具改名 `read`/`write`/`edit`/`list`/`search`/`move`/`delete`；终端只打工具前后两行。
+
 ## 本轮完成（2026-11-25）
 
 - [x] **#11 风险校验**：三态判定（safe / needs-approval / denied）+ `Risk` 结构化；
@@ -96,10 +107,11 @@
     此时 smoke test 的 cwd 是进程 cwd。生产路径已由 `main` 注入带 workdir 的 runner，风险低；
     建议后续把兜底改成 `os.MkdirTemp` 的临时目录。
 
-### [~] 5. 交互模式退出前确认
-- 敲 `/exit` / `/quit` 时提示 `exit? [y/N]`，输入 `y` 才退出；直接回车 / 其它输入继续会话。**（已完成）**
-- `Ctrl+C` 第一次只中断当前 turn（不退出），第二次才提示退出。**（未做：当前 `signal.NotifyContext` 会直接取消整个进程 ctx）**
-- 落地要点：把 `signal.NotifyContext` 换成自管 channel；turn 用派生 ctx，第一次 Ctrl+C 只 cancel 子 ctx。
+### [x] 5. 交互模式退出前确认
+- 敲 `/exit` / `/quit` 时提示 `exit? [y/N]`，输入 `y` 才退出；直接回车 / 其它输入继续会话。
+- `Ctrl+C`：第一次只取消当前 turn（`interrupts.ArmTurn` 登记派生 ctx），会话继续；
+  第二次退出整个 run，并把信号交还默认处理（第三次可立刻结束进程）。
+- 空闲时 Ctrl+C 立即退出：REPL 的 `scanLine` 把 `Scan()` 放进 goroutine，`select` 监听 ctx。
 
 ---
 
@@ -125,7 +137,7 @@
 - 配置：`llm.web_search = "deepseek" | "off"`，命令行 `-web-search`。
 - 保留：未来要换 Bing/Serper/SearXNG，再加 skill 通道即可（接口不变）。
 
-### [~] 8. 权限系统（危险操作需权限 + 人工确认）
+### [x] 8. 权限系统（危险操作需权限 + 人工确认）
 - 已做最小版：`delete` 走 `tools.Approver` 人工确认（交互模式 y/N，非交互默认拒绝），
   且锁在 `-dir` 内、拒 symlink / 递归删除。
 - 已做（2026-11-23 追加）：
@@ -135,8 +147,8 @@
     `go run ./wxcheck` 等），执行前必须人工确认；非交互默认拒绝，拒绝后同轮不重试。
   - system prompt 明确服务端工具名（`deepseek_web_search` / `deepseek_read_url`）并要求优先使用，
     避免模型误判"无联网工具"而写临时 Go 程序抓网页。
-- 未做：`tools.Tool.Annotations()` 权限标签与 allow/deny/ask 策略层；覆盖写、网络出站尚未纳入确认。
-  下一步拆成 #11（风险校验）与 #12（授权抽离），两件事做完才谈得上自动授权。
+- 已由 #11 / #12 收口：风险三态校验、授权链、`policy.json`（allow/deny/ask）、网络出站确认。
+  遗留的"工具权限标签（Annotations）"并入 #12 的后续项，不再单独跟踪。
 
 ### [ ] 9. 凭据处理：脚本不要 source 整个 profile（安全）
 - **根因**：`init-config.sh` / `env-check.sh` / `llm-smoke.sh` / `run-task.sh` 里都写了 `source ~/.zsh_profile`，它会**重新执行** profile 里的 `export HUGGINGFACE_TOKEN=...` 和 `export TOKEN_HUB_APIKEY=...`，于是这两个明文凭据被导入了 shell 环境，进而被安全扫描标记进会话记录。
@@ -162,7 +174,7 @@
 - **补充（2026-11-25）**：MCP 调用已归入同一套判定——`policy.AssessMCPCall`
   在 `require_approval: true` 的服务器上产出 `CategoryMCPCall / high`，见 #12。
 
-### [~] 12. 申请授权：抽离 Authorizer，为自动授权铺路
+### [x] 12. 申请授权：抽离 Authorizer，为自动授权铺路
 - **已落地**（2026-11-25，`internal/policy/auth.go` + `grants.go`；M1 已从 tools 抽出）：
   - `Authorizer{Authorize(ctx, Request) (Decision, error)}`；`Request` 结构化（tool / category / level /
     scope / targets / reversible / summary / details / preview），`Decision` 带 `once / session / always`。
@@ -175,8 +187,11 @@
     （有 `TestAutoDoesNotApproveDelete` / `...SoftwareOverwrite` 兜底）。
 - **已补（2026-11-25）**：d 的前半——MCP 工具调用纳入授权链（`server.json` 的
   `require_approval: true` 逐次确认，粒度 server+tool，`-auto` 不放行 high）。
-- **未做**：网络出站（`exec` 里的 curl 等）仍没有统一拦截；策略规则只有代码内 API，
-  还没有 `policy.json` 配置入口；子 agent 的"只能更严"尚未在代码里强制（只靠共享 Registry 继承）。
+- **已补（2026-11-28）**：网络出站纳入授权链（`exec` 识别 `git clone/fetch/pull/push`、
+  `go get`、`go mod download` 与 curl/wget 等，`CategoryNetwork` / high）；
+  静态策略支持 `policy.json`（`-policy` 覆盖路径，启动即校验，非法 effect 直接失败）。
+- **未做**：子 agent 的"只能更严"仍靠共享 Registry + 同一 Authorizer 继承，没有显式降级；
+  `exec` 命令涉及的路径仍未做粗粒度 scope 校验（见 #11）。
 
 ---
 

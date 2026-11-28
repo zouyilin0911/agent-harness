@@ -82,6 +82,21 @@ func (t *execTool) Execute(ctx context.Context, args map[string]any) Result {
 		}
 	}
 
+	// 网络出站：和自写程序一样属于"需要人点头"的动作（CategoryNetwork / high）。
+	// 默认 fail closed；需要长期放行时写 policy.json 的 allow 规则。
+	if program := networkCommand(command); program != "" {
+		assessment := policy.AssessNetwork(t.scope, command)
+		decision := Authorize(ctx, policy.NewRequest(assessment, assessment.Risk.Summary,
+			"program: "+program, "reversible: no (network)"))
+		if !decision.Allow {
+			return Result{
+				Content: fmt.Sprintf("exec canceled: %q needs network access (%s), which requires human confirmation (%s). Nothing was executed. Do NOT retry; ask the user, or use an offline alternative.", command, program, decision.Reason),
+				IsError: true,
+				Data:    map[string]any{"declined": true, "network": program, "decided_by": decision.DecidedBy},
+			}
+		}
+	}
+
 	out, err := t.runner.Run(ctx, command)
 	if err != nil {
 		return Result{Content: err.Error(), IsError: true, Data: map[string]any{"command": command}}

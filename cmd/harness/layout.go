@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 )
 
 // layout 是解析后的绝对路径布局。
@@ -15,6 +17,7 @@ type layout struct {
 	mcpDir        string
 	mcpHome       string
 	approvalsPath string
+	policyPath    string
 }
 
 // resolveLayout 把配置值和 flag 解析成绝对路径，并校验"记忆 / 数据目录互不嵌套"。
@@ -53,6 +56,10 @@ func resolveLayout(o options, s settings, explicit map[string]bool) (layout, err
 	if err != nil {
 		return lay, fmt.Errorf("invalid approvals path: %w", err)
 	}
+	policyPath, err := resolvePolicyPath(o.policyPath)
+	if err != nil {
+		return lay, fmt.Errorf("invalid policy path: %w", err)
+	}
 
 	lay = layout{
 		workDir:       workDir,
@@ -63,6 +70,31 @@ func resolveLayout(o options, s settings, explicit map[string]bool) (layout, err
 		mcpDir:        mcpDir,
 		mcpHome:       mcpHome,
 		approvalsPath: approvalsPath,
+		policyPath:    policyPath,
 	}
 	return lay, nil
+}
+
+// resolvePolicyPath 返回策略文件路径：显式 -policy 优先，
+// 其次 $AI_AGENT_HOME/policy.json，最后 ~/.ai_agent/policy.json。
+func resolvePolicyPath(raw string) (string, error) {
+	if trimmed := strings.TrimSpace(raw); trimmed != "" {
+		abs, err := filepath.Abs(trimmed)
+		if err != nil {
+			return "", err
+		}
+		return abs, nil
+	}
+	if home := strings.TrimSpace(os.Getenv("AI_AGENT_HOME")); home != "" {
+		abs, err := filepath.Abs(home)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(abs, "policy.json"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".ai_agent", "policy.json"), nil
 }

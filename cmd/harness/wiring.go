@@ -108,7 +108,18 @@ func openRuntime(o options, cfg config.Config, lay layout) (*runtimeState, error
 		bus.Close()
 		return nil, fmt.Errorf("init approvals failed: %w", err)
 	}
+	rules, err := policy.LoadRules(lay.policyPath)
+	if err != nil {
+		ir.Close()
+		bus.Close()
+		return nil, fmt.Errorf("load policy failed: %w", err)
+	}
+	if len(rules) > 0 {
+		logx.Infof(logCtx, "policy: %d rules from %s", len(rules), lay.policyPath)
+	}
+
 	authEngine := &policy.Engine{
+		Rules:  rules,
 		Grants: grants,
 		Auto:   o.autoApprove,
 		Audit: func(ev policy.AuditEvent) {

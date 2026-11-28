@@ -143,7 +143,8 @@ export LLM_MODEL=deepseek-chat
 | `-mcp-test` | false | 真的拉起每个服务器并列出工具，完成后退出 |
 | `-mcp-remove` | 空 | 按名字卸载 MCP 服务器，完成后退出 |
 | `-mcp-force` | false | 安装时覆盖同名服务器 |
-| `-auto` | false | 自动放行低风险可回滚动作；删除 / 执行 / 写软件目录仍需确认 |
+| `-auto` | false | 自动放行低风险可回滚动作；删除 / 执行 / 网络 / 写软件目录仍需确认 |
+| `-policy` | 空 | 策略文件路径（默认 `~/.ai_agent/policy.json`）：allow / deny / ask 规则 |
 | `-approvals-list` | false | 列出已授予的授权（会话 + 持久），完成后退出 |
 | `-approvals-revoke` | 空 | 按 key / 工具名 / 目标路径撤销授权，完成后退出 |
 | `-verbose` | false | 在 trace 之上叠加原始事件行，并把 logx 升到 Debug（调试用） |
@@ -348,19 +349,20 @@ bash scripts/run-wsl.sh -fake -task "list files and finish"
 
 ## 内置工具
 
-工具名刻意用**单字动词**（`read` / `write` / `edit` / `list` / `move` / `delete` / `exec`）：
+工具名刻意用**单字动词**（`read` / `write` / `edit` / `list` / `search` / `move` / `delete` / `exec`）：
 这类名字在训练数据里出现得多，模型调用时更少出现"名字抄错、参数拼错"。
 2026-11-26 之前叫 `read_file` / `write_file` / `list_dir` / `rename_file` / `delete_file`。
 
 | 工具 | 作用 | 约束 |
 | --- | --- | --- |
-| `read` | 读文本文件（≤1 MiB） | 只读，超限会截断 |
+| `read` | 读文本文件，可按行分页 | `offset` / `limit`（1 基行号，默认 2000 行）；超 1 MiB 截断 |
 | `list` | 列目录，一行一个 `name size mode` | 目录以 `/` 结尾 |
+| `search` | 按正则搜索文件内容，返回 `path:line: text` | 跳过 `.git` / 二进制 / >1 MiB；结果上限 200 |
 | `write` | 新建或覆盖文件，自动建父目录 | 写软件运行目录需确认 |
 | `edit` | 按 `old_string` → `new_string` 定点替换 | 要求唯一命中；`replace_all` 才能全替换 |
 | `move` | 移动 / 重命名 | 软件目录内移动需确认 |
 | `delete` | 删除文件或空目录 | 需确认；拒 symlink / 递归删除 |
-| `exec` | 执行单条命令 | 白名单 + 超时；执行本轮写出的程序需确认 |
+| `exec` | 执行单条命令 | 白名单 + 超时；执行本轮写出的程序、网络出站需确认 |
 | `finish` | 结束并给出摘要 | 每轮必须以它收尾 |
 | `read_skill` | 按名字读 `SKILL.md` | 有已加载技能时才注册 |
 | `memory_note` / `memory_recall` | 写候选记忆 / 按关键词召回 | 只能写 `session/<run>/candidates.md` |
@@ -400,6 +402,29 @@ MCP 工具统一是 `mcp_<server>_<tool>`，与前缀隔离，不会和内置名
   （`go run wxcheck/main.go`、`go run ./wxcheck` 等），走同一条授权链（`category=exec`）；
   非交互 run 没有确认通道时一律拒绝。拒绝后同轮不再重试，下一轮需重新写出并重新确认。
 - `zlog.Fatal` 在整个 harness 内禁用（它会 `os.Exit(1)`）。
+
+---
+
+### 策略文件（policy.json）
+
+授权链最前面是**静态策略**，来自 `~/.ai_agent/policy.json`（可用 `-policy` 指定）。
+先匹配者生效，字段省略即通配：
+
+```json
+{
+  "rules": [
+    {"tool": "delete", "effect": "deny"},
+    {"category": "network", "effect": "allow"},
+    {"scope": "workspace", "effect": "ask"}
+  ]
+}
+```
+
+- `effect` 只能是 `allow` / `deny` / `ask`；`ask` 表示继续走后面的环节（已授权 → 自动 → 人工）
+- 文件不存在 = 没有规则（正常启动）；JSON 非法或 effect 写错会**直接启动失败**，不静默忽略
+- **网络出站**默认按 high 风险要人确认：`git clone/fetch/pull/push`、`go get`、`go mod download`，
+  以及白名单里可能出现的 `curl` / `wget` / `ssh` 等；长期放行就写
+  `{"category": "network", "effect": "allow"}`，或用 `-auto` 之外的人工 `a` 档授权
 
 ---
 

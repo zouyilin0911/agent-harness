@@ -202,3 +202,23 @@ func AssessMCPCall(server, tool string) Assessment {
 		Reason: "this mcp server requires approval for every tool call",
 	}
 }
+
+// AssessNetwork 评估一次网络出站（curl / git clone / npm install 之类）。
+//
+// 出站请求不可回滚，且把工作区数据带到外部，因此一律作为 high 风险要人点头；
+// 需要放行时写 policy.json 的 allow 规则（category=network），而不是默认放开。
+func AssessNetwork(scope, command string) Assessment {
+	return Assessment{
+		Verdict: VerdictNeedsApproval,
+		Risk: Risk{
+			Tool:       "exec",
+			Category:   CategoryNetwork,
+			Level:      RiskHigh,
+			Scope:      scope,
+			Targets:    []string{command},
+			Reversible: false,
+			Summary:    "allow network access: " + command + "?",
+		},
+		Reason: "network egress leaves the workspace and cannot be undone",
+	}
+}
