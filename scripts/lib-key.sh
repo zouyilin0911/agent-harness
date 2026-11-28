@@ -40,8 +40,20 @@ PY
 
 # read_secret NAME → 值（找不到输出空串，退出码始终 0）
 read_secret() {
-  # shellcheck disable=SC2046
-  _parse_key "$1" $(secret_files)
+  local name="$1" file
+  local files=()
+  # 逐行读而不是 $(secret_files) 直接展开：$HOME 带空格（Windows 用户名常见）
+  # 时无引号展开会把一个路径拆成两个。
+  while IFS= read -r file; do
+    [ -n "$file" ] && files+=("$file")
+  done <<EOF
+$(secret_files)
+EOF
+  if [ ${#files[@]} -eq 0 ]; then
+    printf ''
+    return 0
+  fi
+  _parse_key "$name" "${files[@]}"
 }
 
 # 兼容旧名字：早期脚本调用 read_profile_key。

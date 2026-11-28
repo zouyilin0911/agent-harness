@@ -1,0 +1,11 @@
+# 行尾约定：脚本与源码统一 LF。
+#
+# 背景：Windows 上 core.autocrlf=true 会把检出转成 CRLF，bash 读到
+# `\r` 会报 "$'\r': command not found"（source 其他脚本时尤其难查）。
+# 这里显式声明 eol=lf，覆盖 autocrlf，保证检出即是 LF。
+
+*.sh   text eol=lf
+*.py   text eol=lf
+*.go   text eol=lf
+*.md   text eol=lf
+.gitattributes text eol=lf

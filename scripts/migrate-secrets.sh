@@ -57,6 +57,21 @@ if [ "$mode" != "600" ]; then
   echo "warning: chmod 600 did not take effect (mode=$mode)." >&2
   echo "         On Windows/NTFS run this inside WSL, or restrict the file with icacls." >&2
 fi
+
+# NTFS 上 POSIX 权限只是模拟：chmod 600 后 stat 可能报 600，
+# 但 Windows ACL 仍是 rw-r--r--，同机其他账户依旧可读。所以这里额外提示。
+case "$(uname -s 2>/dev/null)" in
+  MINGW* | MSYS* | CYGWIN*)
+    winpath="$(cygpath -w "$DEST" 2>/dev/null || printf '%s' "$DEST")"
+    cat >&2 <<EOF
+warning: running under Git Bash on Windows — POSIX modes are emulated, NTFS ACLs still apply.
+         Tighten it explicitly, then re-check:
+           icacls "$winpath" /inheritance:r /grant:r "%USERNAME%":F
+           icacls "$winpath"
+         Or run this script inside WSL, where chmod is real.
+EOF
+    ;;
+esac
 if [ ${#merged[@]} -gt 0 ]; then
   echo "migrated: ${merged[*]}"
 else
@@ -67,10 +82,11 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 # 提示哪些 key 仍留在 profile 里（只列名字，不列值）。
+# 注意：不能问 secret_source——迁移后它优先命中新 env 文件，
+# 会因为"已能从 env 读到"而漏掉 profile 里的残留明文。
 leftover=()
 for name in "${KEYS[@]}"; do
-  src="$(secret_source "$name")"
-  if [ "$src" = "$HOME/.zsh_profile" ]; then
+  if [ -n "$(_parse_key "$name" "$HOME/.zsh_profile")" ]; then
     leftover+=("$name")
   fi
 done
