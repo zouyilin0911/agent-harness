@@ -39,8 +39,21 @@ type SandboxConfig struct {
 	Network bool `json:"network"`
 	// MaskPaths 覆盖默认遮罩列表（默认见 sandbox.DefaultMaskPaths）。
 	MaskPaths []string `json:"mask_paths"`
-	// FallbackLocal 表示命名空间不可用时是否回退到 local；nil 视为 true。
+	// FallbackLocal 表示隔离后端不可用时是否回退到 local；nil 视为 true。
 	FallbackLocal *bool `json:"fallback_local"`
+
+	// 以下仅 microsandbox 后端使用（microVM）。
+	//
+	// Image 必须显式给：命令跑在 VM 里，白名单放行 `go` 不代表镜像里装了 go，
+	// 所以不做默认猜测（默认空值直接报错）。
+	Image string `json:"image"`
+	// CPUs / MemoryMiB 是 VM 配额。
+	CPUs      uint8  `json:"cpus"`
+	MemoryMiB uint32 `json:"memory_mib"`
+	// GuestWorkDir 是工作区在 VM 内的挂载点（默认 /workspace）。
+	GuestWorkDir string `json:"guest_workdir"`
+	// InstallRuntime 允许首次运行下载 microsandbox runtime（几十 MB）。
+	InstallRuntime bool `json:"install_runtime"`
 }
 
 // LLMConfig 是模型网关配置。
@@ -249,6 +262,21 @@ func Merge(base, override Config) Config {
 	}
 	if override.Sandbox.FallbackLocal != nil {
 		out.Sandbox.FallbackLocal = override.Sandbox.FallbackLocal
+	}
+	if override.Sandbox.Image != "" {
+		out.Sandbox.Image = override.Sandbox.Image
+	}
+	if override.Sandbox.CPUs != 0 {
+		out.Sandbox.CPUs = override.Sandbox.CPUs
+	}
+	if override.Sandbox.MemoryMiB != 0 {
+		out.Sandbox.MemoryMiB = override.Sandbox.MemoryMiB
+	}
+	if override.Sandbox.GuestWorkDir != "" {
+		out.Sandbox.GuestWorkDir = override.Sandbox.GuestWorkDir
+	}
+	if override.Sandbox.InstallRuntime {
+		out.Sandbox.InstallRuntime = true
 	}
 	if override.keySource != "" {
 		out.keySource = override.keySource

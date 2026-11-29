@@ -395,6 +395,7 @@ MCP 工具统一是 `mcp_<server>_<tool>`，与前缀隔离，不会和内置名
 | --- | --- | --- | --- |
 | `local`（默认） | **无隔离**：白名单 + 元字符拦截 + 超时 + 进程组强杀 | 0 | 本机自用、调试；行为与以前完全一致 |
 | `namespaces` | Linux user/mount/PID/net 命名空间：**断网**（只有 lo）、看不到宿主进程、敏感路径用空 tmpfs 盖住、超时后整组强杀 | 依赖内核允许非特权 user namespace（WSL 可用） | 要跑不完全可信的命令时 |
+| `microsandbox` | **microVM**（独立内核，硬件虚拟化边界）：宿主只挂工作区进去，其余文件系统/进程/网络都不共享 | 需要 `/dev/kvm` 可读写、`-tags microvm` 重编、runtime 与镜像能下载 | 跑不可信代码 |
 
 ```bash
 harness -interactive -dir var/sandboxes/chat -sandbox namespaces
@@ -420,15 +421,42 @@ harness -sandbox namespaces -sandbox-network   # 保留宿主网络（默认是�
 `~/.ssh` `~/.aws` `~/.gnupg` `~/.docker` `~/.kube` `~/.netrc` `~/.npmrc`、
 `/root`、`/mnt`、`/media`、docker socket、`/dev/kvm`。
 
+### microVM 档（可选）
+
+```bash
+# 1) 让当前用户能用 kvm（一次性，之后重登录/WSL 重启）
+wsl -u root -e usermod -aG kvm "$USER"
+
+# 2) 带 tag 重编（SDK 用 cgo，默认构建不引入）
+CGO_ENABLED=1 go build -tags microvm -o bin/harness ./cmd/harness
+
+# 3) 跑：镜像里必须有你要放行的命令
+bin/harness -interactive -dir var/sandboxes/chat \
+  -sandbox microsandbox -sandbox-image alpine:3.19 -sandbox-cpus 1 -sandbox-memory 512
+```
+
+首次运行需要两样网络资源，缺一不可：
+
+| 资源 | 来源 | 国内网络常见问题 |
+| --- | --- | --- |
+| microsandbox runtime（宿主机二进制） | GitHub Releases | 常被墙，需要代理或预装一次 |
+| OCI 镜像 | Docker Hub（可换镜像源） | `registry-1.docker.io` 常超时，换 `docker.m.daocloud.io/library/alpine:3.19` |
+
+配置里对应 `sandbox.image / cpus / memory_mib / guest_workdir / install_runtime`；
+`install_runtime=false`（默认）时缺 runtime 会**快速失败**并说明原因，不会卡住。
+
+`guest_workdir` 是工作区在 VM 内的挂载点（默认 `/workspace`），宿主其余路径不挂载——
+这正是它比 `namespaces` 强的地方：不是遮罩，而是**根本没有**。
+
 三条实现约束值得记住：
 
 1. **工作区优先**：遮罩路径若是工作区的祖先（比如工作区就在 `/mnt/d/...`），该项自动让路，
    否则 `chdir` 进去就是空 tmpfs。
 2. **回退要出声**：`fallback_local`（默认 true）在 user namespace 不可用时回退 `local`，
    但会打 Warn 并在启动日志写明 `backend=local (fallback: …)`，不允许静默降级。
-3. **microVM 未接入**：`/dev/kvm` 在本机存在但当前用户无写权限（`KVM_NOT_WRITABLE`），
-   microsandbox 一类的 microVM 后端暂时跑不起来；接口（`sandbox.Runner`/`ArgvRunner`）
-   已就位，接入时只改组合根。
+3. **microVM 是可选构建**：SDK 走 cgo，默认构建保持纯 Go；未编入时选 `-sandbox microsandbox`
+   会回退 `local` 并明确报 `fallback: microvm unavailable`（`fallback_local=false` 可改成硬失败）。
+   配置错误（没给镜像）永远是硬失败，不参与回退。
 
 ## 安全边界（v0 的已知限制）
 

@@ -169,6 +169,9 @@ type toolset struct {
 	scopes       *tools.Scopes
 	providers    []capability.Provider
 	promptExtras string
+	// closeRunner 用于释放持有外部资源的执行后端（microVM 需要 Stop/Remove），
+	// local/jail 不实现 io.Closer，这里为 nil。
+	closeRunner func()
 }
 
 // buildToolset 装配内置工具、技能与 MCP，并拼出 prompt 附加段。
@@ -180,6 +183,14 @@ func buildToolset(ctx context.Context, o options, cfg config.Config, lay layout,
 		return nil, fmt.Errorf("init sandbox failed: %w", err)
 	}
 	logx.Infof(rt.logCtx, "sandbox: backend=%s timeout=%s max_output=%dB", isolation, policyCfg.Timeout, policyCfg.MaxOutputBytes)
+	var closeRunner func()
+	if closer, ok := runner.(interface{ Close() error }); ok {
+		closeRunner = func() {
+			if cerr := closer.Close(); cerr != nil {
+				logx.Warnf(rt.logCtx, "sandbox: close runner failed: %v", cerr)
+			}
+		}
+	}
 
 	// 软件自己的运行目录单独放行：技能与记忆可读写（覆盖/移动/删除要人工确认），
 	// 日志与事件目录只读——agent 不该篡改自己的审计轨迹。
@@ -236,16 +247,20 @@ func buildToolset(ctx context.Context, o options, cfg config.Config, lay layout,
 		builtins:     builtins,
 		scopes:       scopes,
 		providers:    providers,
+		closeRunner:  closeRunner,
 		promptExtras: joinPromptExtras(extras...),
 	}, nil
 }
 
-// close 关闭各能力提供方（逆序）。
+// close 关闭各能力提供方（逆序），最后释放执行后端（microVM）。
 func (t *toolset) close(ctx context.Context) {
 	if t == nil {
 		return
 	}
 	capability.CloseAll(ctx, t.providers)
+	if t.closeRunner != nil {
+		t.closeRunner()
+	}
 }
 
 // agentEnv 是跑任务需要的一组对象。

@@ -64,6 +64,9 @@ type options struct {
 	policyPath     string
 	sandboxBackend string
 	sandboxNetwork bool
+	sandboxImage   string
+	sandboxCPUs    int
+	sandboxMemory  int
 	envFile        string
 	modelOverride  string
 	webSearch      string
@@ -109,6 +112,9 @@ func parseFlags() options {
 	flag.StringVar(&o.policyPath, "policy", "", "path to policy.json (allow/deny/ask rules; default ~/.ai_agent/policy.json)")
 	flag.StringVar(&o.sandboxBackend, "sandbox", "", "command sandbox backend: local (default) or namespaces (linux user/mount/pid/net isolation)")
 	flag.BoolVar(&o.sandboxNetwork, "sandbox-network", false, "with -sandbox namespaces: keep host networking instead of the default empty netns")
+	flag.StringVar(&o.sandboxImage, "sandbox-image", "", "with -sandbox microsandbox: OCI image for the VM (must contain the commands you allow)")
+	flag.IntVar(&o.sandboxCPUs, "sandbox-cpus", 0, "with -sandbox microsandbox: vCPUs (default 1)")
+	flag.IntVar(&o.sandboxMemory, "sandbox-memory", 0, "with -sandbox microsandbox: memory in MiB (default 512)")
 	flag.StringVar(&o.envFile, "env-file", "", "extra dotenv file to read the API key from")
 	flag.StringVar(&o.modelOverride, "model", "", "override the configured model")
 	flag.BoolVar(&o.learn, "learn", false, "enable the create_tool builtin")

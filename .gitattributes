@@ -9,4 +9,6 @@
 *.json text eol=lf
 *.go   text eol=lf
 *.md   text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
 .gitattributes text eol=lf

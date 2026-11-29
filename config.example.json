@@ -27,6 +27,11 @@
     "backend": "local",
     "network": false,
     "mask_paths": [],
-    "fallback_local": true
+    "fallback_local": true,
+    "image": "",
+    "cpus": 1,
+    "memory_mib": 512,
+    "guest_workdir": "/workspace",
+    "install_runtime": false
   }
 }

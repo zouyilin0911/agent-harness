@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -66,8 +67,44 @@ func buildRunner(ctx context.Context, cfg config.SandboxConfig, policy sandbox.P
 		}
 		return runner, runner.Describe(), nil
 
+	case "microsandbox", "microvm":
+		// 配置错误（没给镜像）不做回退：回退只会让"以为在跑 VM"变成静默事实。
+		if strings.TrimSpace(cfg.Image) == "" {
+			return nil, "", errors.New("sandbox: microvm backend requires sandbox.image (-sandbox-image); the VM image must contain the commands you allow")
+		}
+		vmCfg := microVMConfig(cfg, policy)
+		if err := sandbox.ProbeMicroVM(ctx, vmCfg); err != nil {
+			if fallbackLocal(cfg) {
+				logx.Warnf(ctx, "sandbox: microvm unavailable, falling back to local backend: %v", err)
+				runner, lerr := sandbox.NewLocalRunner(policy)
+				if lerr != nil {
+					return nil, "", lerr
+				}
+				return runner, "local (fallback: microvm unavailable)", nil
+			}
+			return nil, "", fmt.Errorf("sandbox: microvm requested but unavailable: %w", err)
+		}
+		runner, err := sandbox.NewMicroVMRunner(ctx, vmCfg)
+		if err != nil {
+			return nil, "", err
+		}
+		return runner, runner.Describe(), nil
+
 	default:
-		return nil, "", fmt.Errorf("sandbox: unknown backend %q (want local or namespaces)", cfg.Backend)
+		return nil, "", fmt.Errorf("sandbox: unknown backend %q (want local, namespaces or microsandbox)", cfg.Backend)
+	}
+}
+
+// microVMConfig 把配置翻译成后端参数。
+func microVMConfig(cfg config.SandboxConfig, policy sandbox.Policy) sandbox.MicroVMConfig {
+	return sandbox.MicroVMConfig{
+		Policy:         policy,
+		Image:          cfg.Image,
+		CPUs:           cfg.CPUs,
+		MemoryMiB:      cfg.MemoryMiB,
+		GuestWorkDir:   cfg.GuestWorkDir,
+		Network:        cfg.Network,
+		InstallRuntime: cfg.InstallRuntime,
 	}
 }
 

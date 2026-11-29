@@ -60,6 +60,19 @@ func loadConfig(o options, explicit map[string]bool) (config.Config, error) {
 	if explicit["sandbox"] {
 		override.Sandbox.Backend = o.sandboxBackend
 	}
+	if explicit["sandbox-image"] {
+		override.Sandbox.Image = o.sandboxImage
+	}
+	if explicit["sandbox-cpus"] {
+		if o.sandboxCPUs > 0 {
+			override.Sandbox.CPUs = uint8(o.sandboxCPUs)
+		}
+	}
+	if explicit["sandbox-memory"] {
+		if o.sandboxMemory > 0 {
+			override.Sandbox.MemoryMiB = uint32(o.sandboxMemory)
+		}
+	}
 	// sandbox-network 不放进 override：Merge 只在 true 时覆盖，
 	// 显式 `-sandbox-network=false` 会被配置文件里的 true 吃掉，所以合并后直接写回。
 

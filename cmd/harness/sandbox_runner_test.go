@@ -86,3 +86,24 @@ func TestBuildRunnerTreatsEmptyMaskAsDefault(t *testing.T) {
 		t.Fatalf("empty mask_paths disabled masking entirely (describe=%q)", describe)
 	}
 }
+
+// 没给镜像属于配置错误，必须硬失败——即使 fallback_local 为 true。
+func TestBuildRunnerMicroVMRequiresImage(t *testing.T) {
+	_, _, err := buildRunner(context.Background(),
+		config.SandboxConfig{Backend: "microsandbox"}, testPolicy(t))
+	if err == nil || !strings.Contains(err.Error(), "sandbox.image") {
+		t.Fatalf("err = %v, want a missing-image error", err)
+	}
+}
+
+// 环境不支持（这里用"没编入 microvm"模拟）才允许回退，并且描述里要写清楚。
+func TestBuildRunnerMicroVMFallsBackWithReason(t *testing.T) {
+	_, describe, err := buildRunner(context.Background(),
+		config.SandboxConfig{Backend: "microsandbox", Image: "alpine:3.19"}, testPolicy(t))
+	if err != nil {
+		t.Fatalf("fallback should not fail: %v", err)
+	}
+	if !strings.Contains(describe, "fallback") {
+		t.Fatalf("describe = %q, want fallback label", describe)
+	}
+}
