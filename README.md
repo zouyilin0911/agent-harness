@@ -424,29 +424,61 @@ harness -sandbox namespaces -sandbox-network   # 保留宿主网络（默认是�
 ### microVM 档（可选）
 
 ```bash
-# 1) 让当前用户能用 kvm（一次性，之后重登录/WSL 重启）
+# 1) 让当前用户能用 kvm（一次性；新会话生效）
 wsl -u root -e usermod -aG kvm "$USER"
 
 # 2) 带 tag 重编（SDK 用 cgo，默认构建不引入）
 CGO_ENABLED=1 go build -tags microvm -o bin/harness ./cmd/harness
 
-# 3) 跑：镜像里必须有你要放行的命令
+# 3) 跑（镜像里必须有你要放行的命令；alpine 只有 busybox，没有 go/git）
 bin/harness -interactive -dir var/sandboxes/chat \
-  -sandbox microsandbox -sandbox-image alpine:3.19 -sandbox-cpus 1 -sandbox-memory 512
+  -sandbox microsandbox \
+  -sandbox-image docker.m.daocloud.io/library/alpine:3.19 \
+  -sandbox-msb /opt/msb/msb-linux-x86_64 \
+  -sandbox-libkrunfw /opt/msb/libkrunfw-linux-x86_64.so
 ```
 
-首次运行需要两样网络资源，缺一不可：
+首次运行要两样东西，都是**可绕开直连**的：
 
-| 资源 | 来源 | 国内网络常见问题 |
+| 要什么 | 从哪来 | 国内网络怎么做 |
 | --- | --- | --- |
-| microsandbox runtime（宿主机二进制） | GitHub Releases | 常被墙，需要代理或预装一次 |
-| OCI 镜像 | Docker Hub（可换镜像源） | `registry-1.docker.io` 常超时，换 `docker.m.daocloud.io/library/alpine:3.19` |
+| guest 镜像 | 容器 registry | 直接给镜像加 registry 镜像前缀：`docker.m.daocloud.io/library/alpine:3.19`（实测可用） |
+| runtime（`msb` + `libkrunfw`） | GitHub Releases | 用 release 镜像站下两个文件，再用 `-sandbox-msb/-sandbox-libkrunfw` 指过去（实测可用） |
 
-配置里对应 `sandbox.image / cpus / memory_mib / guest_workdir / install_runtime`；
-`install_runtime=false`（默认）时缺 runtime 会**快速失败**并说明原因，不会卡住。
+runtime 一次性准备（约 85MB，校验通过再使用）——有脚本，也可以手动：
 
-`guest_workdir` 是工作区在 VM 内的挂载点（默认 `/workspace`），宿主其余路径不挂载——
-这正是它比 `namespaces` 强的地方：不是遮罩，而是**根本没有**。
+```bash
+bash scripts/msb-runtime.sh /opt/msb   # 下载 + sha256 校验 + 打印可直接用的参数
+
+# 等价的手动步骤：
+V=0.8.3
+BASE=https://gh-proxy.com/https://github.com/superradcompany/microsandbox/releases/download/v$V
+mkdir -p /opt/msb && cd /opt/msb
+curl -fL -O $BASE/msb-linux-x86_64
+curl -fL -O $BASE/libkrunfw-linux-x86_64.so
+curl -fL -O $BASE/checksums.sha256
+sha256sum -c <(grep -E 'msb-linux-x86_64|libkrunfw-linux-x86_64' checksums.sha256)
+chmod +x msb-linux-x86_64 && ./msb-linux-x86_64 --version   # msb 0.8.3
+```
+
+镜像源与 release 镜像站都不是"随便填"：前者必须是 HTTP(S) registry（`docker.m.daocloud.io`
+实测返回 401 challenge，属正常），后者要能透传 GitHub 的 `releases/download` 路径
+（`gh-proxy.com` 实测 200，`ghfast.top` 对 GitHub 页面 403）。**Docker 镜像代理解决不了
+runtime**：`msb`/`libkrunfw` 是 GitHub release 资产，不在 registry 里。
+
+也可以直连：不配 `-sandbox-msb/-sandbox-libkrunfw` 且 `sandbox.install_runtime=true` 时，
+SDK 会自己从 GitHub 下 runtime、从 Docker Hub 拉镜像——网络通就不用管上面这些。
+
+实测（本机 WSL，v0.8.3 + alpine:3.19）：
+
+| 指标 | 值 |
+| --- | --- |
+| 冷启动（拉镜像 + boot） | ~41s |
+| 热启动（镜像已缓存） | <1s |
+| VM 内 `uname -a` | `6.12.118 ... x86_64`（独立内核，与宿主不同） |
+| 工作区挂载 | 宿主写入在 VM 可见，VM 里 `touch` 的文件回写宿主 |
+| 出网 | `net-blocked`（`DefaultEgress=deny`） |
+| 宿主 `/etc/passwd` | VM 内看不到宿主用户表 |
 
 三条实现约束值得记住：
 

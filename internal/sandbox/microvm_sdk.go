@@ -40,6 +40,7 @@ func newSDKImpl(cfg MicroVMConfig) (microVMImpl, error) {
 	bootCtx, cancel := context.WithTimeout(context.Background(), cfg.BootTimeout)
 	defer cancel()
 
+	applyRuntimePaths(cfg)
 	if err := ensureRuntime(bootCtx, cfg); err != nil {
 		return nil, err
 	}
@@ -83,6 +84,18 @@ func newSDKImpl(cfg MicroVMConfig) (microVMImpl, error) {
 	return &sdkImpl{cfg: cfg, sandbox: sb, name: name}, nil
 }
 
+// applyRuntimePaths 把预置的 runtime 路径交给 SDK（它认 MSB_PATH / MSB_LIBKRUNFW_PATH）。
+//
+// 两个都要给：只给一个会被 SDK 判成 "source did not provide both runtime files"。
+func applyRuntimePaths(cfg MicroVMConfig) {
+	if cfg.MSBPath != "" {
+		os.Setenv("MSB_PATH", cfg.MSBPath)
+	}
+	if cfg.LibkrunfwPath != "" {
+		os.Setenv("MSB_LIBKRUNFW_PATH", cfg.LibkrunfwPath)
+	}
+}
+
 func ensureRuntime(ctx context.Context, cfg MicroVMConfig) error {
 	if microsandbox.IsRuntimeInstalled(microsandbox.RuntimeConfig{}) {
 		return nil
@@ -97,8 +110,22 @@ func ensureRuntime(ctx context.Context, cfg MicroVMConfig) error {
 }
 
 func probeSDK(ctx context.Context, cfg MicroVMConfig) error {
+	applyRuntimePaths(cfg)
 	if err := kvmUsable(); err != nil {
 		return err
+	}
+	// 预置路径存在性在探测阶段就查：否则要等拉完镜像才发现文件名写错。
+	for name, path := range map[string]string{"msb": cfg.MSBPath, "libkrunfw": cfg.LibkrunfwPath} {
+		if path == "" {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("sandbox: microvm runtime %s path %q is not readable: %w", name, path, err)
+		}
+		if info.IsDir() {
+			return fmt.Errorf("sandbox: microvm runtime %s path %q is a directory, want a file", name, path)
+		}
 	}
 	if microsandbox.IsRuntimeInstalled(microsandbox.RuntimeConfig{}) {
 		return nil

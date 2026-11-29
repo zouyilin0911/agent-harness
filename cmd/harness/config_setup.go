@@ -73,6 +73,12 @@ func loadConfig(o options, explicit map[string]bool) (config.Config, error) {
 			override.Sandbox.MemoryMiB = uint32(o.sandboxMemory)
 		}
 	}
+	if explicit["sandbox-msb"] {
+		override.Sandbox.RuntimeMSBPath = o.sandboxMSB
+	}
+	if explicit["sandbox-libkrunfw"] {
+		override.Sandbox.RuntimeLibkrunfwPath = o.sandboxKrunfw
+	}
 	// sandbox-network 不放进 override：Merge 只在 true 时覆盖，
 	// 显式 `-sandbox-network=false` 会被配置文件里的 true 吃掉，所以合并后直接写回。
 

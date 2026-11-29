@@ -276,8 +276,12 @@
   kvm 组已加（`usermod -aG kvm`，`/dev/kvm` 可读写）；后端实现 `sandbox.MicroVMRunner`
   （懒/构造即起 VM、只挂工作区、`DefaultEgress=deny`、stdin 走 exec stream、Close 里 Stop+Remove），
   默认构建不引 cgo（SDK 依赖被 `//go:build linux && cgo && microvm` 隔离）。
-- [ ] **microVM 真机 e2e 待网络**：本机 `registry-1.docker.io` 与 GitHub Releases 均不可达，
-  runtime 二进制拉不下来（FFI 库已内嵌，44MB）；拿到代理或镜像源后按 README 的三步再验一次。
+- [x] **microVM 真机 e2e（2026-11-30）**：`registry-1.docker.io`/GitHub 直连不通，
+  但可绕开——镜像走 registry 镜像前缀（`docker.m.daocloud.io/library/alpine:3.19`），
+  runtime 走 release 镜像站（`gh-proxy.com` 下 `msb` + `libkrunfw`，`sha256sum -c` 校验）
+  再用 `-sandbox-msb/-sandbox-libkrunfw` 指过去。实测冷启动 41s、热启动 <1s，
+  VM 内独立内核 6.12.118、工作区双向挂载、出网被 deny。`TestMicroVMRealVM` 固化，
+  默认跳过，`AI_AGENT_MICROVM_E2E=1` 才跑。
 - [ ] Langfuse 自托管部署（镜像通道已卡，需先解决 registry）+ OTLP 接入
 - [ ] 断点恢复：事件回放 + 幂等重放（事件溯源已有，缺 checkpoint）
 - [ ] 评测集：replay 驱动的回归集（改 prompt/循环可量化对比）

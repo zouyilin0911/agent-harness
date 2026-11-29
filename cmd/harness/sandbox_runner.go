@@ -105,6 +105,8 @@ func microVMConfig(cfg config.SandboxConfig, policy sandbox.Policy) sandbox.Micr
 		GuestWorkDir:   cfg.GuestWorkDir,
 		Network:        cfg.Network,
 		InstallRuntime: cfg.InstallRuntime,
+		MSBPath:        cfg.RuntimeMSBPath,
+		LibkrunfwPath:  cfg.RuntimeLibkrunfwPath,
 	}
 }
 

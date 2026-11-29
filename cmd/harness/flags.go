@@ -67,6 +67,8 @@ type options struct {
 	sandboxImage   string
 	sandboxCPUs    int
 	sandboxMemory  int
+	sandboxMSB     string
+	sandboxKrunfw  string
 	envFile        string
 	modelOverride  string
 	webSearch      string
@@ -115,6 +117,8 @@ func parseFlags() options {
 	flag.StringVar(&o.sandboxImage, "sandbox-image", "", "with -sandbox microsandbox: OCI image for the VM (must contain the commands you allow)")
 	flag.IntVar(&o.sandboxCPUs, "sandbox-cpus", 0, "with -sandbox microsandbox: vCPUs (default 1)")
 	flag.IntVar(&o.sandboxMemory, "sandbox-memory", 0, "with -sandbox microsandbox: memory in MiB (default 512)")
+	flag.StringVar(&o.sandboxMSB, "sandbox-msb", "", "with -sandbox microsandbox: path to a pre-installed msb binary (skips the GitHub runtime download)")
+	flag.StringVar(&o.sandboxKrunfw, "sandbox-libkrunfw", "", "with -sandbox microsandbox: path to a pre-installed libkrunfw.so (must be given together with -sandbox-msb)")
 	flag.StringVar(&o.envFile, "env-file", "", "extra dotenv file to read the API key from")
 	flag.StringVar(&o.modelOverride, "model", "", "override the configured model")
 	flag.BoolVar(&o.learn, "learn", false, "enable the create_tool builtin")

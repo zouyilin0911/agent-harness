@@ -54,6 +54,10 @@ type SandboxConfig struct {
 	GuestWorkDir string `json:"guest_workdir"`
 	// InstallRuntime 允许首次运行下载 microsandbox runtime（几十 MB）。
 	InstallRuntime bool `json:"install_runtime"`
+	// RuntimeMSBPath / RuntimeLibkrunfwPath 指向手工预置的 runtime 文件，
+	// 用于无法访问 GitHub Releases 的网络（两个必须同时给）。
+	RuntimeMSBPath       string `json:"runtime_msb_path"`
+	RuntimeLibkrunfwPath string `json:"runtime_libkrunfw_path"`
 }
 
 // LLMConfig 是模型网关配置。
@@ -277,6 +281,12 @@ func Merge(base, override Config) Config {
 	}
 	if override.Sandbox.InstallRuntime {
 		out.Sandbox.InstallRuntime = true
+	}
+	if override.Sandbox.RuntimeMSBPath != "" {
+		out.Sandbox.RuntimeMSBPath = override.Sandbox.RuntimeMSBPath
+	}
+	if override.Sandbox.RuntimeLibkrunfwPath != "" {
+		out.Sandbox.RuntimeLibkrunfwPath = override.Sandbox.RuntimeLibkrunfwPath
 	}
 	if override.keySource != "" {
 		out.keySource = override.keySource

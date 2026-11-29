@@ -41,6 +41,13 @@ type MicroVMConfig struct {
 	Name string
 	// BootTimeout 限制"装 runtime + 拉镜像 + 起 VM"的总时长，默认 10 分钟。
 	BootTimeout time.Duration
+	// MSBPath / LibkrunfwPath 指向预置好的 runtime 两个文件。
+	//
+	// 用途：runtime 默认从 GitHub Releases 下载，国内网络常拿不到。
+	// 手工下载一次（或从镜像站）后用这两个字段指过去，就不用再联网装 runtime。
+	// 对应 SDK 的 MSB_PATH / MSB_LIBKRUNFW_PATH。
+	MSBPath       string
+	LibkrunfwPath string
 }
 
 // microVMExec 是后端返回的单次执行结果（尚未截断）。
@@ -83,6 +90,11 @@ func NewMicroVMRunner(ctx context.Context, cfg MicroVMConfig) (*MicroVMRunner, e
 	}
 	if strings.TrimSpace(cfg.Image) == "" {
 		return nil, errors.New("sandbox: microvm backend requires sandbox.image (the VM image must contain the commands you allow)")
+	}
+	// 两个 runtime 文件必须成对给：SDK 只认"同时具备 msb 与 libkrunfw"，
+	// 给一个会被判成 "source did not provide both runtime files"，报错更难懂。
+	if (strings.TrimSpace(cfg.MSBPath) == "") != (strings.TrimSpace(cfg.LibkrunfwPath) == "") {
+		return nil, errors.New("sandbox: microvm runtime paths must be given together (msb + libkrunfw)")
 	}
 	if microVMFactory == nil {
 		return nil, ErrMicroVMUnsupported
