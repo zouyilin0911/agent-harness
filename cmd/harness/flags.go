@@ -69,6 +69,9 @@ type options struct {
 	sandboxMemory  int
 	sandboxMSB     string
 	sandboxKrunfw  string
+	record         bool
+	evalDir        string
+	evalUpdate     bool
 	envFile        string
 	modelOverride  string
 	webSearch      string
@@ -119,6 +122,11 @@ func parseFlags() options {
 	flag.IntVar(&o.sandboxMemory, "sandbox-memory", 0, "with -sandbox microsandbox: memory in MiB (default 512)")
 	flag.StringVar(&o.sandboxMSB, "sandbox-msb", "", "with -sandbox microsandbox: path to a pre-installed msb binary (skips the GitHub runtime download)")
 	flag.StringVar(&o.sandboxKrunfw, "sandbox-libkrunfw", "", "with -sandbox microsandbox: path to a pre-installed libkrunfw.so (must be given together with -sandbox-msb)")
+
+	// 评测：录像与重放。
+	flag.BoolVar(&o.record, "record", false, "record full assistant messages in llm.response so the run can be replayed later (bigger event log)")
+	flag.StringVar(&o.evalDir, "eval", "", "run replay-based eval cases from this directory and exit non-zero on regression")
+	flag.BoolVar(&o.evalUpdate, "eval-update", false, "with -eval: rewrite golden.json from the current replay result")
 	flag.StringVar(&o.envFile, "env-file", "", "extra dotenv file to read the API key from")
 	flag.StringVar(&o.modelOverride, "model", "", "override the configured model")
 	flag.BoolVar(&o.learn, "learn", false, "enable the create_tool builtin")
@@ -169,7 +177,8 @@ func wantsLocalCommand(o options) bool {
 	return o.reindex || o.recall != "" ||
 		o.skillsList || o.skillsInstall != "" || o.skillsRemove != "" ||
 		o.mcpList || o.mcpTest || o.mcpInstall != "" || o.mcpAdd != "" || o.mcpRemove != "" ||
-		o.approvalsList || o.approvalsRevoke != ""
+		o.approvalsList || o.approvalsRevoke != "" ||
+		o.evalDir != ""
 }
 
 // hasWork 报告是否真的有任务要跑（否则打印用法并退出）。
@@ -178,5 +187,5 @@ func hasWork(o options) bool {
 }
 
 func printUsageHint() {
-	fmt.Fprintln(os.Stderr, "task is required (or use -interactive / -i; skill management: -skills-install / -skills-list; mcp: -mcp-add / -mcp-list / -mcp-test)")
+	fmt.Fprintln(os.Stderr, "task is required (or use -interactive / -i; skill management: -skills-install / -skills-list; mcp: -mcp-add / -mcp-list / -mcp-test; eval: -eval DIR)")
 }

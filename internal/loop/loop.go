@@ -66,6 +66,11 @@ type Options struct {
 	// Blobs 是可选的工具结果外置存储：超过 ToolResultChars 的结果落盘，
 	// 上下文只留头尾 + read_blob 指针。nil 时退化为就地截断。
 	Blobs *blob.Store
+
+	// RecordAssistant 为 true 时，llm.response 事件里带上模型回复原文
+	// （content + tool_calls）。默认关闭：tool args 里可能有整段文件内容，
+	// 常态开启会把事件日志撑大；只有要跑评测/回放时才开。
+	RecordAssistant bool
 }
 
 const (
@@ -146,6 +151,7 @@ type Engine struct {
 	compactKeepRecent int
 	toolResultChars   int
 	blobs             *blob.Store
+	recordAssistant   bool
 	serverTools       []llm.ServerTool
 	temperature       float64
 	requestMaxTokens  int
@@ -242,6 +248,7 @@ func New(opts Options) (*Engine, error) {
 		serverTools:       opts.ServerTools,
 		temperature:       opts.Temperature,
 		blobs:             opts.Blobs,
+		recordAssistant:   opts.RecordAssistant,
 		requestMaxTokens:  opts.RequestMaxTokens,
 	}, nil
 }
@@ -362,7 +369,7 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			prevCached-resp.Usage.CachedTokens > 0 &&
 			float64(prevCached-resp.Usage.CachedTokens)/float64(prevCached) > cacheBreakRatio
 
-		e.emit(schema.KindLLMResponse, map[string]any{
+		responseEvent := map[string]any{
 			"step":              step,
 			"usage":             resp.Usage,
 			"tool_calls":        len(resp.Message.ToolCalls),
@@ -376,7 +383,12 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			"cache_hit_percent":        percent(resp.Usage.CacheHitRate()),
 			"cumulative_cache_percent": percent(result.Usage.CacheHitRate()),
 			"cache_break":              cacheBreak,
-		})
+		}
+		// 只在录制模式下带原文，避免常态日志出现一个恒为 null 的字段。
+		if e.recordAssistant {
+			responseEvent["assistant"] = resp.Message
+		}
+		e.emit(schema.KindLLMResponse, responseEvent)
 		if cacheBreak {
 			logx.Warnf(e.logCtxOrBackground(), "cache break at step %d: cached tokens %d -> %d (prefix was rewritten mid-conversation; check whether a compaction just ran, or tools/model changed)",
 				step, prevCached, resp.Usage.CachedTokens)

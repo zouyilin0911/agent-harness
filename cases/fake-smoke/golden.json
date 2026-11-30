@@ -1,0 +1,36 @@
+{
+  "run_id": "eval-fake-smoke",
+  "steps": 3,
+  "tools": [
+    {
+      "step": 1,
+      "name": "list",
+      "arguments": {
+        "path": "."
+      }
+    },
+    {
+      "step": 2,
+      "name": "write",
+      "arguments": {
+        "content": "hello harness\n",
+        "path": "hello.txt"
+      }
+    },
+    {
+      "step": 3,
+      "name": "finish",
+      "arguments": {
+        "summary": "listed workspace and wrote hello.txt"
+      }
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 360,
+    "completion_tokens": 120,
+    "total_tokens": 480
+  },
+  "cache_breaks": 0,
+  "compacted": false,
+  "finish_reason": "finish"
+}

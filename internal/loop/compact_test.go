@@ -282,3 +282,53 @@ func readJSONLines(t *testing.T, path string) []string {
 	}
 	return out
 }
+
+// 录制开关：默认事件里不带模型原文，开了 RecordAssistant 才带（评测回放依赖它）。
+func TestLLMResponseRecordsAssistantOnlyWhenAsked(t *testing.T) {
+	runOnce := func(record bool) map[string]any {
+		bus := event.NewBus()
+		sink := event.NewMemorySink()
+		bus.AddSink(sink)
+		registry := tools.NewRegistry()
+		registry.MustRegister(tools.NewBuiltinSet(t.TempDir(), nil)...)
+		engine, err := New(Options{
+			RunID:           "run-record",
+			AgentID:         "main",
+			Model:           "capture",
+			SystemPrompt:    "sys",
+			Provider:        &captureProvider{replies: []*llm.Response{{Message: schema.Message{Role: schema.RoleAssistant, Content: "hello"}}}},
+			Tools:           registry,
+			Memory:          memory.NewMemStore(),
+			Bus:             bus,
+			MaxSteps:        1,
+			RecordAssistant: record,
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if _, err := engine.Run(context.Background(), "hi"); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		for _, ev := range sink.Events() {
+			if ev.Kind != schema.KindLLMResponse {
+				continue
+			}
+			var data map[string]any
+			if err := json.Unmarshal(ev.Data, &data); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			return data
+		}
+		t.Fatal("no llm.response event")
+		return nil
+	}
+
+	if data := runOnce(false); data["assistant"] != nil {
+		t.Fatalf("assistant must be absent by default: %+v", data["assistant"])
+	}
+	recorded := runOnce(true)
+	assistant, ok := recorded["assistant"].(map[string]any)
+	if !ok || assistant["content"] != "hello" {
+		t.Fatalf("assistant payload = %+v", recorded["assistant"])
+	}
+}

@@ -305,7 +305,14 @@
   另外镜像拉取仍需 registry 镜像源）
 - [ ] 断点恢复：`event.Replay` 已能做事件回放与 seq 连续性校验，缺的是「checkpoint + 幂等重放」：
   在 `tool.call` 前后落 checkpoint（已完成的工具调用及其结果），恢复时跳过已执行步骤
-- [ ] 评测集：replay 驱动的回归集（`internal/eval` 目前仍是 11 行占位 doc.go）
+- [x] **评测集（2026-12-01，MVP）**：`internal/eval` + `harness -eval ./cases`。
+  录制侧 `loop.Options.RecordAssistant`（`-record`）把 assistant 原文写进 `llm.response`；
+  回放侧 `RecordedTurns` / `ReplayProvider` 按序喂回，`Case.Run` 在临时工作区重跑，
+  `Compare` 比对步数/工具序列与参数/token/缓存命中/错误/结束原因/压缩，容差可配。
+  已固化 `cases/fake-smoke`（fake 录制，验链路；fake 恒 0% 缓存，不验效果）。
+- [ ] **评测集后续**：①只录主 agent，DAG/spawn 子 agent 的 `llm.response` 还没接
+  `RecordAssistant`；②用例只能重放，不能对"最终产物"做断言（如文件内容 sha）；
+  ③没有"失败用例自动最小化"，改 prompt 后定位退化点仍靠人看 diff。
 
 ---
 

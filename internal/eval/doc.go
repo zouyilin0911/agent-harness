@@ -1,11 +1,12 @@
-// Package eval 是回放驱动的回归评测集（L6）。
+// Package eval 是回放驱动的回归评测：把一次真实 run 的事件当金标准，
+// 用录下来的模型回复重放，比较新旧代码在步数、工具调用、token、缓存、错误上的差异。
 //
-// 现状：占位包。events.jsonl 已经是可回放的事实源，缺的是：
+// 相关入口：
+//   - TraceFromEvents / LoadTrace：事件 → 指标（录制与重放共用同一口径）；
+//   - RecordedTurns + ReplayProvider：按顺序回放模型回复，不访问网络；
+//   - Compare：带容差的金标准比对（步数、工具序列与参数、token、命中率、错误）；
+//   - Case.Run：在临时工作区里重放一个用例（`cases/<name>/case.json`）。
 //
-//   - 用例集：任务 + 期望（工具调用序列 / 最终产物 / 关键断言）；
-//   - 打分器：确定性断言优先，模型打分只做兜底；
-//   - 基线对比：改 prompt、循环或压缩策略后，用同一批用例量化差异。
-//
-// 落地前先解决"什么算通过"（见 docs/TODO.md 的评测集条目），
-// 不要先写框架。
+// CLI：`harness -eval ./cases`（第一次用 `-eval -eval-update` 生成 golden.json）。
+// 录制需要 `-record`，因为 llm.response 默认只记 content_len / tool_calls 计数。
 package eval

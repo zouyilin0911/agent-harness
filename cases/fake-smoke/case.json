@@ -1,0 +1,5 @@
+{
+  "name": "fake-smoke",
+  "task": "list the workspace then write hello.txt",
+  "tolerance": {"steps": 0, "tokens_percent": 10, "cache_hit_drop": 5}
+}

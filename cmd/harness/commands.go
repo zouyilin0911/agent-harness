@@ -1,6 +1,6 @@
 package main
 
-// dispatchLocal 处理不需要 LLM 的管理命令（approvals / mcp / skills）。
+// dispatchLocal 处理不需要 LLM 的管理命令（approvals / mcp / skills / eval）。
 // 返回 (退出码, 是否已处理)；这些命令都不该拉起事件总线、记忆索引或 provider。
 func dispatchLocal(o options, lay layout) (int, bool) {
 	if o.approvalsList || o.approvalsRevoke != "" {
@@ -34,6 +34,11 @@ func dispatchLocal(o options, lay layout) (int, bool) {
 			Home:    lay.skillsHome,
 			Project: lay.skillsDir,
 		}), true
+	}
+
+	// 评测：纯重放，不需要 provider、事件总线或记忆索引。
+	if o.evalDir != "" {
+		return runEvalCommand(o.evalDir, o.evalUpdate), true
 	}
 
 	return 0, false

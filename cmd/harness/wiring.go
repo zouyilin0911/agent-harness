@@ -334,6 +334,7 @@ func buildAgent(o options, s settings, cfg config.Config, lay layout, rt *runtim
 		ServerTools:       serverTools,
 		Temperature:       cfg.LLM.Temperature,
 		Blobs:             blobs,
+		RecordAssistant:   o.record,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("init engine failed: %w", err)

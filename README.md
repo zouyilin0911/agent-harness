@@ -193,6 +193,42 @@ bash scripts/env-check.sh         # 确认 key 来源与端点可达性（输出
 
 ---
 
+## 重放评测（改 prompt / 循环后量化对比）
+
+评测不调模型：先把一次真实 run **录下来**（含模型原文），之后用录像重放。
+模型输出固定，diff 就只反映代码改动。
+
+```bash
+# 录制（llm.response 会带上 assistant 原文，事件文件会变大）
+bin/harness -task "..." -record
+
+# 建用例 + 生成金标准
+mkdir -p cases/my-case && cp var/runs/<runID>/events.jsonl cases/my-case/
+printf '{"name":"my-case","task":"..."}\n' > cases/my-case/case.json
+bin/harness -eval ./cases -eval-update
+
+# 回归检查（有 diff 时退出码 1，可挂 CI）
+bin/harness -eval ./cases
+```
+
+```text
+PASS fake-smoke               steps=3 tools=3 tokens=480 cache=0%
+FAIL write-then-patch         1 difference(s)
+     steps          want=6            got=3            differs by 3 (tolerance 0)
+```
+
+比对项：步数、**工具名序列 + 参数**、total tokens（只拦变贵）、缓存命中率（拦下降）、
+run 级错误、结束原因、是否发生压缩。容差写在 `cases/<name>/case.json`，
+用例目录结构见 [cases/README.md](cases/README.md)。
+
+实现要点：
+
+- 重放在**临时工作区**里跑，用例目录的 `seed/` 提供初始文件，不碰真实项目；
+- 回放轮次用尽会直接报错——"循环比录制时多走了步"本身就是一处行为变化，不该被静默吞掉；
+- 只有开了 `-record` 的 run 才能重放（默认不记模型原文，避免日志随文件内容膨胀）。
+
+---
+
 ## 日志与输出通道
 
 三条通道各管一件事，互不干扰：
