@@ -1,8 +1,21 @@
 # TODO / 待办清单
 
-> 最后更新 2026-11-25。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项（另有「P1 缓存治理」一节
+> 最后更新 2026-11-30。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项（另有「P1 缓存治理」一节
 > 记录缓存命中率的剩余步骤），P2 是代码审查 backlog。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成。
+
+## 本轮完成（2026-11-30）
+
+- [x] **沙箱隔离（namespace 档，11-29）**：`-sandbox namespaces`，unshare 起 user/mount/pid/net
+  命名空间，空 netns 断网 + 敏感路径 tmpfs 遮罩；默认仍是 `local`（行为不变）。
+- [x] **microVM 档（microsandbox，11-29 接好 / 11-30 真机验证）**：`-sandbox microsandbox` + `-tags microvm`；
+  只挂工作区、`DefaultEgress=deny`、Close 里 Stop/Remove。真机实测：独立内核 6.12.118、
+  冷启动 41s / 热启动 <1s、工作区双向挂载、出网被拦。
+- [x] **绕开 GitHub/Docker Hub**：镜像走 registry 镜像前缀，runtime 走 release 镜像站
+  （`scripts/msb-runtime.sh`）+ `-sandbox-msb/-sandbox-libkrunfw` 预置路径。
+- [x] **（11-29）** 脚本行尾统一 LF（`.gitattributes` 钉 `*.sh/*.py/*.go/*.md/*.json`），修掉
+  `bash` 读 CRLF 报 `$'\r': command not found`；顺带修 `read_secret` 的空格路径与
+  `migrate-secrets.sh` 的残留提示。
 
 ## 本轮完成（2026-11-28）
 
@@ -248,7 +261,12 @@
 - **要回答的四个问题**（阈值见方案文档第 4 节）：
   H1 改造前命中率是否 <50% ｜ H2 主因是否是压缩 ｜ H3 改后能否 ≥85% 且成本降 ≥40% ｜ H4 水位 70% 是否撞窗口。
 - **做法**：指向真实 provider 跑同一条 20+ 步任务 → `bash scripts/cache-report.sh` 看曲线。
-  H1 需要**改造前**的对照，得 `git stash` 回到 P1 之前跑一次（或 checkout 旧 tag）。
+  H1 需要**改造前**的对照：基线是 `c1e813f`（缓存改动 `3aedf71` 的父提交），
+  用 `git worktree add /tmp/base c1e813f` 拉一份旧代码跑同一条任务，别在主工作区 `stash`。
+- **前置已就绪（2026-11-30 核对）**：`config.local.json` 的 model/base_url 已配，
+  `TOKEN_HUB_APIKEY` 在 `~/.config/ai-agent/env`（不在 profile 里了）。
+- **成本**：真实 run 每一步都重发全量历史，20+ 步 + 两次对照（改造前/后）是实打实的 token 支出，
+  跑之前先确认预算。
 - **注意**：fake provider 恒为 0%，只能验流程不能验效果。
 
 ### [x] 17. 子 agent 的 prompt 去掉 workDir
@@ -282,9 +300,12 @@
   再用 `-sandbox-msb/-sandbox-libkrunfw` 指过去。实测冷启动 41s、热启动 <1s，
   VM 内独立内核 6.12.118、工作区双向挂载、出网被 deny。`TestMicroVMRealVM` 固化，
   默认跳过，`AI_AGENT_MICROVM_E2E=1` 才跑。
-- [ ] Langfuse 自托管部署（镜像通道已卡，需先解决 registry）+ OTLP 接入
-- [ ] 断点恢复：事件回放 + 幂等重放（事件溯源已有，缺 checkpoint）
-- [ ] 评测集：replay 驱动的回归集（改 prompt/循环可量化对比）
+- [ ] Langfuse 自托管部署 + OTLP 接入
+  （2026-11-30 复核：本机 Docker daemon 仍未启动，`docker version` 连不上 named pipe；
+  另外镜像拉取仍需 registry 镜像源）
+- [ ] 断点恢复：`event.Replay` 已能做事件回放与 seq 连续性校验，缺的是「checkpoint + 幂等重放」：
+  在 `tool.call` 前后落 checkpoint（已完成的工具调用及其结果），恢复时跳过已执行步骤
+- [ ] 评测集：replay 驱动的回归集（`internal/eval` 目前仍是 11 行占位 doc.go）
 
 ---
 
