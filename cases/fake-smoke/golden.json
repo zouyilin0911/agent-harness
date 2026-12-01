@@ -30,6 +30,7 @@
     "completion_tokens": 120,
     "total_tokens": 480
   },
+  "context_tokens": 48,
   "cache_breaks": 0,
   "compacted": false,
   "finish_reason": "finish"

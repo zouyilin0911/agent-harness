@@ -36,15 +36,20 @@ type ToolStep struct {
 // Trace 是一次 run 的可比对指标。刻意只放"跨模型也稳定"的量：
 // 步数、工具序列、token 用量、缓存命中、错误、结束原因。
 type Trace struct {
-	RunID        string         `json:"run_id"`
-	Steps        int            `json:"steps"`
-	Tools        []ToolStep     `json:"tools,omitempty"`
-	Usage        schema.Usage   `json:"usage"`
-	CacheBreaks  int            `json:"cache_breaks"`
-	Compacted    bool           `json:"compacted"`
-	FinishReason string         `json:"finish_reason"`
-	Errors       []string       `json:"errors,omitempty"`
-	Extra        map[string]any `json:"extra,omitempty"`
+	RunID string       `json:"run_id"`
+	Steps int          `json:"steps"`
+	Tools []ToolStep   `json:"tools,omitempty"`
+	Usage schema.Usage `json:"usage"`
+	// ContextTokens 是最后一次请求的上下文估算（system prompt + 历史）。
+	//
+	// 单独留这个的理由：重放时 usage 是照录制回放的，token 总数不随 prompt 变长而动；
+	// context_tokens 是 loop 按真实消息重算的，prompt/system 改动会直接反映在这里。
+	ContextTokens int            `json:"context_tokens"`
+	CacheBreaks   int            `json:"cache_breaks"`
+	Compacted     bool           `json:"compacted"`
+	FinishReason  string         `json:"finish_reason"`
+	Errors        []string       `json:"errors,omitempty"`
+	Extra         map[string]any `json:"extra,omitempty"`
 }
 
 // ToolNames 返回按顺序的工具名列表（比对"做了什么"用）。
@@ -129,15 +134,17 @@ func TraceFromEvents(events []schema.Event) (Trace, error) {
 			trace.Errors = append(trace.Errors, strings.TrimSpace(data.Error+" "+data.Detail))
 		case schema.KindRunFinished:
 			var data struct {
-				Steps        int          `json:"steps"`
-				Usage        schema.Usage `json:"usage"`
-				FinishReason string       `json:"finish_reason"`
+				Steps         int          `json:"steps"`
+				Usage         schema.Usage `json:"usage"`
+				FinishReason  string       `json:"finish_reason"`
+				ContextTokens int          `json:"context_tokens"`
 			}
 			if err := decodeData(ev, &data); err != nil {
 				return Trace{}, err
 			}
 			trace.Steps = data.Steps
 			trace.Usage = data.Usage
+			trace.ContextTokens = data.ContextTokens
 			trace.FinishReason = data.FinishReason
 		}
 	}

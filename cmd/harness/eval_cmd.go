@@ -75,7 +75,7 @@ func runOneCase(caseDir string, update bool) bool {
 			fmt.Printf("FAIL %-24s %v\n", name, err)
 			return false
 		}
-		fmt.Printf("UPDATED %-22s steps=%d tools=%d tokens=%d\n", name, trace.Steps, len(trace.Tools), trace.Usage.TotalTokens)
+		fmt.Printf("UPDATED %-22s steps=%d tools=%d tokens=%d ctx=%d\n", name, trace.Steps, len(trace.Tools), trace.Usage.TotalTokens, trace.ContextTokens)
 		return true
 	}
 
@@ -91,8 +91,8 @@ func runOneCase(caseDir string, update bool) bool {
 
 	diffs := eval.Failed(eval.Compare(golden, trace, c.Tolerance))
 	if len(diffs) == 0 {
-		fmt.Printf("PASS %-24s steps=%d tools=%d tokens=%d cache=%.0f%%\n",
-			name, trace.Steps, len(trace.Tools), trace.Usage.TotalTokens, trace.Usage.CacheHitRate()*100)
+		fmt.Printf("PASS %-24s steps=%d tools=%d tokens=%d cache=%.0f%% ctx=%d\n",
+			name, trace.Steps, len(trace.Tools), trace.Usage.TotalTokens, trace.Usage.CacheHitRate()*100, trace.ContextTokens)
 		return true
 	}
 	fmt.Printf("FAIL %-24s %d difference(s)\n", name, len(diffs))

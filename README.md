@@ -219,7 +219,8 @@ FAIL write-then-patch         1 difference(s)
 
 比对项：步数、**工具名序列 + 参数**、total tokens（只拦变贵）、缓存命中率（拦下降）、
 run 级错误、结束原因、是否发生压缩。容差写在 `cases/<name>/case.json`，
-用例目录结构见 [cases/README.md](cases/README.md)。
+用例目录结构见 [cases/README.md](cases/README.md)，完整方案（含缺口与路线图）见
+[docs/eval-plan.md](docs/eval-plan.md)。
 
 实现要点：
 

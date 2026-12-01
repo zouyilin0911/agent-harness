@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/zouyilin0911/ai_agent/internal/event"
@@ -35,6 +36,12 @@ type Case struct {
 	Golden string `json:"golden"`
 
 	Tolerance Tolerance `json:"tolerance"`
+	// SystemPrompt 钉住重放时使用的系统提示词。
+	//
+	// 不填时用内置占位串——回放本来就不看 prompt（模型输出固定），
+	// 但 context_tokens 会因此与录制时不同；要让这个指标可判定，就得把
+	// 录制时的 prompt 原样放进来。
+	SystemPrompt string `json:"system_prompt"`
 
 	// 以下覆盖 loop 的默认值，零值表示用默认。
 	MaxSteps        int `json:"max_steps"`
@@ -129,7 +136,7 @@ func (c Case) Run(ctx context.Context, dir string) (Result, error) {
 		RunID:           "eval-" + sanitize(c.Name),
 		AgentID:         "main",
 		Model:           provider.Name(),
-		SystemPrompt:    "you are a replay fixture; the model output is fixed",
+		SystemPrompt:    c.systemPrompt(),
 		Provider:        provider,
 		Tools:           registry,
 		Memory:          memory.NewMemStore(),
@@ -190,6 +197,14 @@ func copySeed(caseDir, workDir string) error {
 		}
 		return dst.Close()
 	})
+}
+
+// systemPrompt 返回重放用的系统提示词。
+func (c Case) systemPrompt() string {
+	if strings.TrimSpace(c.SystemPrompt) != "" {
+		return c.SystemPrompt
+	}
+	return "you are a replay fixture; the model output is fixed"
 }
 
 func sanitize(name string) string {

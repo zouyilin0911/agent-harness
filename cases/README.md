@@ -42,6 +42,8 @@ bin/harness -eval ./cases   # 有回归时退出码 1
 | `cache_hit%` | 掉 5 个百分点内 | 缓存命中率下降过快要拦 |
 | `errors` / `finish_reason` / `compacted` | 严格 | 新增错误、结束原因变化、压缩行为变化都算回归 |
 
+完整方案（指标口径、容差理由、CI 集成、已知缺口）见 [../docs/eval-plan.md](../docs/eval-plan.md)。
+
 ## 注意
 
 - 重放在**临时工作区**里跑，不碰真实目录；用例目录里的 `seed/` 可以提供初始文件。

@@ -17,6 +17,13 @@ type Tolerance struct {
 	TokensPercent float64 `json:"tokens_percent"`
 	// CacheHitDrop 允许的缓存命中率下降（百分点）。
 	CacheHitDrop float64 `json:"cache_hit_drop"`
+	// ContextPercent 允许的上下文估算增长百分比；<=0（默认）表示只观测不判定。
+	//
+	// 这是唯一能反映"prompt 变长"的指标（重放时 usage 是照抄录制的），
+	// 但它只在"重放环境与录制时一致"的前提下有意义（同样的 system prompt、
+	// 同样的工具集）。用例没钉住 system_prompt 时开启它只会制造假 diff，
+	// 所以默认关闭，由用例显式打开。
+	ContextPercent float64 `json:"context_percent"`
 	// ExtraErrors 允许新增的 run 级错误条数。
 	ExtraErrors int `json:"extra_errors"`
 	// AllowToolSequenceChange 为 false（默认）时要求工具调用序列完全一致。
@@ -45,6 +52,7 @@ func Compare(golden, got Trace, tol Tolerance) []Diff {
 		compareFinish(golden, got),
 		compareTools(golden, got, tol),
 		compareTokens(golden, got, tol),
+		compareContext(golden, got, tol),
 		compareCache(golden, got, tol),
 		compareErrors(golden, got, tol),
 		compareCompaction(golden, got),
@@ -122,6 +130,35 @@ func compareTokens(golden, got Trace, tol Tolerance) Diff {
 	diff.OK = float64(got.Usage.TotalTokens) <= limit || diff.Got == diff.Want
 	if !diff.OK {
 		diff.Note = fmt.Sprintf("grew %.0f%% (tolerance %.0f%%)", growth(golden.Usage.TotalTokens, got.Usage.TotalTokens), tol.TokensPercent)
+	}
+	return diff
+}
+
+// compareContext 比对最后一次请求的上下文估算。
+//
+// 老金标准没有这个字段（升级前录的），此时不求值，避免把"没数据"当成回归。
+func compareContext(golden, got Trace, tol Tolerance) Diff {
+	diff := Diff{
+		Field: "context_tokens",
+		Want:  fmt.Sprintf("%d", golden.ContextTokens),
+		Got:   fmt.Sprintf("%d", got.ContextTokens),
+	}
+	percent := tol.ContextPercent
+	if percent <= 0 {
+		// 默认只观测：重放环境（system prompt/工具集）通常与录制时不同，
+		// 强行判定等于给每条用例埋一个假 diff。
+		diff.OK = true
+		diff.Note = "informational (set context_percent to gate)"
+		return diff
+	}
+	if golden.ContextTokens == 0 || got.ContextTokens == 0 {
+		diff.OK = true
+		diff.Note = "not recorded"
+		return diff
+	}
+	diff.OK = float64(got.ContextTokens) <= float64(golden.ContextTokens)*(1+percent/100)
+	if !diff.OK {
+		diff.Note = fmt.Sprintf("grew %.0f%% (tolerance %.0f%%)", growth(golden.ContextTokens, got.ContextTokens), percent)
 	}
 	return diff
 }

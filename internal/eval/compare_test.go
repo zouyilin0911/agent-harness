@@ -130,3 +130,31 @@ func TestCompareErrorsAndFinish(t *testing.T) {
 		t.Fatalf("compaction change should fail: %+v", d)
 	}
 }
+
+// context_tokens 默认只观测不判定；显式设了容差才当回归拦。
+func TestContextTokensIsInformationalByDefault(t *testing.T) {
+	golden := baseTrace()
+	golden.ContextTokens = 100
+	got := baseTrace()
+	got.ContextTokens = 200
+
+	if d := diffByField(Compare(golden, got, DefaultTolerance()), "context_tokens"); !d.OK {
+		t.Fatalf("context should be informational by default: %+v", d)
+	} else if !strings.Contains(d.Note, "informational") {
+		t.Fatalf("note = %q", d.Note)
+	}
+
+	tol := DefaultTolerance()
+	tol.ContextPercent = 20
+	d := diffByField(Compare(golden, got, tol), "context_tokens")
+	if d.OK || !strings.Contains(d.Note, "grew") {
+		t.Fatalf("opt-in gating should fail on +100%%: %+v", d)
+	}
+
+	// 旧金标准没有该字段时不算回归。
+	old := baseTrace()
+	d = diffByField(Compare(old, got, tol), "context_tokens")
+	if !d.OK || !strings.Contains(d.Note, "not recorded") {
+		t.Fatalf("missing baseline must be skipped: %+v", d)
+	}
+}

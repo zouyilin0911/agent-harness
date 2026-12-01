@@ -310,9 +310,12 @@
   回放侧 `RecordedTurns` / `ReplayProvider` 按序喂回，`Case.Run` 在临时工作区重跑，
   `Compare` 比对步数/工具序列与参数/token/缓存命中/错误/结束原因/压缩，容差可配。
   已固化 `cases/fake-smoke`（fake 录制，验链路；fake 恒 0% 缓存，不验效果）。
-- [ ] **评测集后续**：①只录主 agent，DAG/spawn 子 agent 的 `llm.response` 还没接
-  `RecordAssistant`；②用例只能重放，不能对"最终产物"做断言（如文件内容 sha）；
-  ③没有"失败用例自动最小化"，改 prompt 后定位退化点仍靠人看 diff。
+- [ ] **评测集后续**（方案见 [eval-plan.md](eval-plan.md) 第 10 节）：
+  **P0** ①录制内容脱敏（`assistant`/`tool.result` 是原文，可能把密钥带进仓库）；
+  ②`ERROR` 与 `FAIL` 分离（环境问题不该算代码退化）。
+  **P1** ③子 agent 录制（`sub.Config` 透传 `RecordAssistant`）；④产物断言
+  （`case.json.expect.files` 的 sha256/contains）；⑤真实用例铺到 5 条（现在只有 1 条 fake smoke）。
+  **P2** ⑥失败步最小化；⑦金标准漂移趋势；⑧与 #16 基线联动。
 
 ---
 
