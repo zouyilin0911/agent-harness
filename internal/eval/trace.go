@@ -17,8 +17,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/event"
-	"github.com/zouyilin0911/ai_agent/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/event"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
 )
 
 // ToolStep 是一次工具调用的记录（参数按 JSON 保存，便于逐字节比对）。

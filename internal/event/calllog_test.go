@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
 )
 
 func TestCallLogWritesApprovalDecision(t *testing.T) {

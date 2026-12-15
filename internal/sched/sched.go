@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/board"
-	"github.com/zouyilin0911/ai_agent/internal/event"
-	"github.com/zouyilin0911/ai_agent/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/board"
+	"github.com/zouyilin0911/agent-harness/internal/event"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
 )
 
 // Runner 是单个任务的执行函数，in 为所有已完成前驱的结果。

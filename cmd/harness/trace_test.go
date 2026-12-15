@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
 )
 
 // stripANSI 去掉 termio 的颜色转义，断言只看文本。

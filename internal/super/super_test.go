@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zouyilin0911/ai_agent/internal/board"
-	"github.com/zouyilin0911/ai_agent/internal/sub"
+	"github.com/zouyilin0911/agent-harness/internal/board"
+	"github.com/zouyilin0911/agent-harness/internal/sub"
 )
 
 func TestOrchestratorRunsDAGAndSummarizesFanIn(t *testing.T) {

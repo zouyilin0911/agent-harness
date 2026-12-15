@@ -3,8 +3,8 @@ package mcp
 import (
 	"context"
 
-	"github.com/zouyilin0911/ai_agent/internal/logx"
-	"github.com/zouyilin0911/ai_agent/internal/tools"
+	"github.com/zouyilin0911/agent-harness/internal/logx"
+	"github.com/zouyilin0911/agent-harness/internal/tools"
 )
 
 // Provider 把一组已连接的 MCP 服务器包成能力提供方。

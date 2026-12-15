@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/zouyilin0911/ai_agent/internal/mcp"
+	"github.com/zouyilin0911/agent-harness/internal/mcp"
 )
 
 // mcpCommand 是一次 MCP 管理动作（install / add / remove / list / test）。

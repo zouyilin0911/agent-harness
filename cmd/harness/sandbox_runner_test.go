@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zouyilin0911/ai_agent/internal/config"
-	"github.com/zouyilin0911/ai_agent/internal/sandbox"
+	"github.com/zouyilin0911/agent-harness/internal/config"
+	"github.com/zouyilin0911/agent-harness/internal/sandbox"
 )
 
 func testPolicy(t *testing.T) sandbox.Policy {

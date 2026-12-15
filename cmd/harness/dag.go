@@ -6,14 +6,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/board"
-	"github.com/zouyilin0911/ai_agent/internal/event"
-	"github.com/zouyilin0911/ai_agent/internal/llm"
-	"github.com/zouyilin0911/ai_agent/internal/logx"
-	"github.com/zouyilin0911/ai_agent/internal/schema"
-	"github.com/zouyilin0911/ai_agent/internal/sub"
-	"github.com/zouyilin0911/ai_agent/internal/super"
-	"github.com/zouyilin0911/ai_agent/internal/tools"
+	"github.com/zouyilin0911/agent-harness/internal/board"
+	"github.com/zouyilin0911/agent-harness/internal/event"
+	"github.com/zouyilin0911/agent-harness/internal/llm"
+	"github.com/zouyilin0911/agent-harness/internal/logx"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/sub"
+	"github.com/zouyilin0911/agent-harness/internal/super"
+	"github.com/zouyilin0911/agent-harness/internal/tools"
 )
 
 // runDAGMode 走 super.Orchestrator：planner 产计划，每个计划节点跑一个 sub agent。

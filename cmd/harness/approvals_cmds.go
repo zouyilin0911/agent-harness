@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
 )
 
 // resolveApprovalsPath 返回持久授权文件路径：

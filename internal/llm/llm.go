@@ -6,7 +6,7 @@ package llm
 import (
 	"context"
 
-	"github.com/zouyilin0911/ai_agent/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
 )
 
 // ServerTool 是「服务端执行」的工具声明：模型自己决定何时调用，

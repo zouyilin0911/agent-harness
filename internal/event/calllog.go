@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
 )
 
 // CallLogSink 把模型调用与工具调用单独写成一份「人可读」的调用日志。

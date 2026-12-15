@@ -22,7 +22,7 @@ references/
 *.exe
 *.test
 *.out
-/ai_agent
+/agent-harness
 /harness
 
 # ---- 编辑器 / 系统 ----

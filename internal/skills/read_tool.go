@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/zouyilin0911/ai_agent/internal/tools"
+	"github.com/zouyilin0911/agent-harness/internal/tools"
 )
 
 // maxSkillDocBytes 是单次 read_skill 的输出上限；超出部分截断并标注。

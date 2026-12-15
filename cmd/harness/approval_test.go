@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zouyilin0911/ai_agent/internal/policy"
-	"github.com/zouyilin0911/ai_agent/internal/tools"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/tools"
 )
 
 // 验证交互 REPL 注入的 Approver 确实能驱动 delete：

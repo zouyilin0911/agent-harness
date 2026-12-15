@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/termio"
+	"github.com/zouyilin0911/agent-harness/internal/termio"
 	"github.com/zouyilin0911/zlog"
 )
 

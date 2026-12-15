@@ -10,7 +10,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/zouyilin0911/ai_agent/internal/skills"
+	"github.com/zouyilin0911/agent-harness/internal/skills"
 )
 
 // skillsCommand 描述一次技能管理动作（install / remove / list）。

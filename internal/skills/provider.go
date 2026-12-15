@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/zouyilin0911/ai_agent/internal/logx"
-	"github.com/zouyilin0911/ai_agent/internal/sandbox"
-	"github.com/zouyilin0911/ai_agent/internal/tools"
+	"github.com/zouyilin0911/agent-harness/internal/logx"
+	"github.com/zouyilin0911/agent-harness/internal/sandbox"
+	"github.com/zouyilin0911/agent-harness/internal/tools"
 )
 
 // Provider 把「已安装技能 + read_skill」包成能力提供方。

@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/logx"
-	"github.com/zouyilin0911/ai_agent/internal/termio"
+	"github.com/zouyilin0911/agent-harness/internal/logx"
+	"github.com/zouyilin0911/agent-harness/internal/termio"
 )
 
 // printReindex 输出索引重建统计（-reindex）。

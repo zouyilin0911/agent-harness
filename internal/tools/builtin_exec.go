@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/policy"
-	"github.com/zouyilin0911/ai_agent/internal/sandbox"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/sandbox"
 )
 
 type execTool struct {

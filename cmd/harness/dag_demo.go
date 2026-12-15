@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/board"
-	"github.com/zouyilin0911/ai_agent/internal/event"
-	"github.com/zouyilin0911/ai_agent/internal/sched"
+	"github.com/zouyilin0911/agent-harness/internal/board"
+	"github.com/zouyilin0911/agent-harness/internal/event"
+	"github.com/zouyilin0911/agent-harness/internal/sched"
 )
 
 // runDAGDemo 构造 5 节点 DAG，用 sleep 模拟执行并打印肉眼可读的调度结果。

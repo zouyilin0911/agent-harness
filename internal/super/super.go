@@ -8,10 +8,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/board"
-	"github.com/zouyilin0911/ai_agent/internal/event"
-	"github.com/zouyilin0911/ai_agent/internal/sched"
-	"github.com/zouyilin0911/ai_agent/internal/sub"
+	"github.com/zouyilin0911/agent-harness/internal/board"
+	"github.com/zouyilin0911/agent-harness/internal/event"
+	"github.com/zouyilin0911/agent-harness/internal/sched"
+	"github.com/zouyilin0911/agent-harness/internal/sub"
 )
 
 // PlanStep 是 planner 产出的一步计划。

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/sandbox"
+	"github.com/zouyilin0911/agent-harness/internal/sandbox"
 )
 
 // stubRunner 让冒烟测试不依赖本机是否有 python3。

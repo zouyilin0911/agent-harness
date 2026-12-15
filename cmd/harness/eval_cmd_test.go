@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/zouyilin0911/ai_agent/internal/eval"
+	"github.com/zouyilin0911/agent-harness/internal/eval"
 )
 
 // copyCase 把仓库里的示例用例复制到临时目录，避免测试改动版本库。

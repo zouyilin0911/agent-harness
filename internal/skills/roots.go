@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/logx"
-	"github.com/zouyilin0911/ai_agent/internal/sandbox"
+	"github.com/zouyilin0911/agent-harness/internal/logx"
+	"github.com/zouyilin0911/agent-harness/internal/sandbox"
 )
 
 // Root 是一个技能根目录及其来源标签（project / installed / ...）。

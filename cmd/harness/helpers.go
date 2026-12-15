@@ -10,12 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/config"
-	"github.com/zouyilin0911/ai_agent/internal/llm"
-	"github.com/zouyilin0911/ai_agent/internal/loop"
-	"github.com/zouyilin0911/ai_agent/internal/schema"
-	"github.com/zouyilin0911/ai_agent/internal/termio"
-	"github.com/zouyilin0911/ai_agent/internal/tools"
+	"github.com/zouyilin0911/agent-harness/internal/config"
+	"github.com/zouyilin0911/agent-harness/internal/llm"
+	"github.com/zouyilin0911/agent-harness/internal/loop"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/termio"
+	"github.com/zouyilin0911/agent-harness/internal/tools"
 )
 
 func newRunID() string {

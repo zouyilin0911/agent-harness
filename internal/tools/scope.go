@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
 )
 
 // Scope 是一处允许文件工具访问的目录。

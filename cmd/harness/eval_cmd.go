@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/eval"
+	"github.com/zouyilin0911/agent-harness/internal/eval"
 )
 
 // runEvalCommand 跑一个目录下的全部重放用例（每个子目录一个 case.json）。

@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/blob"
+	"github.com/zouyilin0911/agent-harness/internal/blob"
 )
 
 type readBlobTool struct{ store *blob.Store }

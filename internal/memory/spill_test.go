@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zouyilin0911/ai_agent/internal/blob"
+	"github.com/zouyilin0911/agent-harness/internal/blob"
 )
 
 func newBlobStore(t *testing.T) *blob.Store {

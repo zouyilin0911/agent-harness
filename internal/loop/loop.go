@@ -11,13 +11,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/blob"
-	"github.com/zouyilin0911/ai_agent/internal/event"
-	"github.com/zouyilin0911/ai_agent/internal/llm"
-	"github.com/zouyilin0911/ai_agent/internal/logx"
-	"github.com/zouyilin0911/ai_agent/internal/memory"
-	"github.com/zouyilin0911/ai_agent/internal/schema"
-	"github.com/zouyilin0911/ai_agent/internal/tools"
+	"github.com/zouyilin0911/agent-harness/internal/blob"
+	"github.com/zouyilin0911/agent-harness/internal/event"
+	"github.com/zouyilin0911/agent-harness/internal/llm"
+	"github.com/zouyilin0911/agent-harness/internal/logx"
+	"github.com/zouyilin0911/agent-harness/internal/memory"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/tools"
 )
 
 // 类型化结束原因，供 sub 等调用方用 errors.Is 判断。

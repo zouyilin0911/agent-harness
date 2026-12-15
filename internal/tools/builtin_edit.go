@@ -18,7 +18,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/zouyilin0911/ai_agent/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
 )
 
 type editTool struct {

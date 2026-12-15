@@ -1,4 +1,4 @@
-module github.com/zouyilin0911/ai_agent
+module github.com/zouyilin0911/agent-harness
 
 go 1.22
 

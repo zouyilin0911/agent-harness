@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/termio"
+	"github.com/zouyilin0911/agent-harness/internal/termio"
 )
 
 // options 是一次运行的全部命令行输入。

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/zouyilin0911/ai_agent/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
 )
 
 // FinishToolName 是结束任务的保留工具名。

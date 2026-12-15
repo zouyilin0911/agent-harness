@@ -20,7 +20,7 @@
 验证：
 
 ```bash
-wsl -e bash -lc 'export PATH=$PATH:/usr/local/go/bin && cd /mnt/d/.../ai_agent && go test ./...'
+wsl -e bash -lc 'export PATH=$PATH:/usr/local/go/bin && cd /mnt/d/.../agent-harness && go test ./...'
 grep -o '"cache_hit_percent":[0-9.]*' runlog/ai-agent/var/runs/<run>/calls.jsonl
 bash scripts/cache-report.sh <run-id>
 ```

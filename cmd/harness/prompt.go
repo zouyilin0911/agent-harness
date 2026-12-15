@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/llm"
-	"github.com/zouyilin0911/ai_agent/internal/memory"
+	"github.com/zouyilin0911/agent-harness/internal/llm"
+	"github.com/zouyilin0911/agent-harness/internal/memory"
 )
 
 // systemPromptBase 是跨会话常量：越稳定的内容越靠前，缓存前缀才不会被改坏。

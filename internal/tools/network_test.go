@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zouyilin0911/ai_agent/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
 )
 
 func TestNetworkCommandDetection(t *testing.T) {

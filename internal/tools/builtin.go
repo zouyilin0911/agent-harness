@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zouyilin0911/ai_agent/internal/sandbox"
+	"github.com/zouyilin0911/agent-harness/internal/sandbox"
 )
 
 const (

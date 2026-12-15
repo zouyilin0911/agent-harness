@@ -13,7 +13,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/zouyilin0911/ai_agent/internal/logx"
+	"github.com/zouyilin0911/agent-harness/internal/logx"
 )
 
 func main() {

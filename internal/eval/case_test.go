@@ -8,14 +8,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zouyilin0911/ai_agent/internal/event"
-	"github.com/zouyilin0911/ai_agent/internal/llm"
-	"github.com/zouyilin0911/ai_agent/internal/loop"
-	"github.com/zouyilin0911/ai_agent/internal/memory"
-	"github.com/zouyilin0911/ai_agent/internal/policy"
-	"github.com/zouyilin0911/ai_agent/internal/sandbox"
-	"github.com/zouyilin0911/ai_agent/internal/schema"
-	"github.com/zouyilin0911/ai_agent/internal/tools"
+	"github.com/zouyilin0911/agent-harness/internal/event"
+	"github.com/zouyilin0911/agent-harness/internal/llm"
+	"github.com/zouyilin0911/agent-harness/internal/loop"
+	"github.com/zouyilin0911/agent-harness/internal/memory"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/sandbox"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/tools"
 )
 
 // scriptedProvider 模拟一次"写文件然后收尾"的模型行为。

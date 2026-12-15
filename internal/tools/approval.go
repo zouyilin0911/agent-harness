@@ -3,7 +3,7 @@ package tools
 import (
 	"context"
 
-	"github.com/zouyilin0911/ai_agent/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
 )
 
 // Approver 是一次人工确认回调：给出提示文本，返回是否允许。

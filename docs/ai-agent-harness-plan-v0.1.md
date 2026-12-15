@@ -10,7 +10,7 @@
 ## 0. 一句话判断
 
 现在最优动作**不是**挑一个开源项目 fork，而是用 **10 个工作日**做一版 Go 原生最小内核 + 一个真正的 super agent 调度器，用 3 组可证伪实验决定"继续投 / 换范式 / 收手"。
-成本封顶：1 人 × 10 人日，全部在新仓库 `ai_agent`，不碰任何现有系统。
+成本封顶：1 人 × 10 人日，全部在新仓库 `agent-harness`，不碰任何现有系统。
 收益上限：一套能自托管、可回放、可评测、能并发调度子 agent 的执行底座——这块目前没有 Go 生态的现成答案（三个参照项目分别是 TypeScript / Python）。
 
 **结论待定**，决断日 **2026-12-02**（D+10）。
@@ -261,7 +261,7 @@ sequenceDiagram
 | Go | **1.22.0 linux/amd64**，位于 `/usr/local/go/bin`（**不在默认 PATH**） | 每条命令都要 `export PATH=$PATH:/usr/local/go/bin` |
 | GOPATH | `/mnt/d/workspace/project/go` | 跨 9p 文件系统，构建偏慢 |
 | GOPROXY | `https://mirrors.aliyun.com/goproxy/,direct` | 国内可用 |
-| 代码位置 | `/mnt/d/workspace/project/go/src/github.com/zouyilin0911/ai_agent` | 9p 上的 `go build` 比 ext4 慢 2~4 倍 |
+| 代码位置 | `/mnt/d/workspace/project/go/src/github.com/zouyilin0911/agent-harness` | 9p 上的 `go build` 比 ext4 慢 2~4 倍 |
 
 **优化建议**（低成本、可逆）：把 `GOCACHE` 放到 WSL 内部
 ```bash
@@ -273,13 +273,13 @@ wsl.exe -e bash -lc '/usr/local/go/bin/go env -w GOCACHE=$HOME/.cache/go-build G
 
 ```bash
 # 编译
-wsl.exe -e bash -lc 'export PATH=$PATH:/usr/local/go/bin; cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/ai_agent && go build ./...'
+wsl.exe -e bash -lc 'export PATH=$PATH:/usr/local/go/bin; cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/agent-harness && go build ./...'
 
 # 测试
-wsl.exe -e bash -lc 'export PATH=$PATH:/usr/local/go/bin; cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/ai_agent && go test ./...'
+wsl.exe -e bash -lc 'export PATH=$PATH:/usr/local/go/bin; cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/agent-harness && go test ./...'
 
 # 跑 demo（scripted provider，不需要 API key）
-wsl.exe -e bash -lc 'export PATH=$PATH:/usr/local/go/bin; cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/ai_agent && go run ./cmd/harness -fake -task "列出目录并写 hello.txt"'
+wsl.exe -e bash -lc 'export PATH=$PATH:/usr/local/go/bin; cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/agent-harness && go run ./cmd/harness -fake -task "列出目录并写 hello.txt"'
 ```
 
 ### 6.3 排期

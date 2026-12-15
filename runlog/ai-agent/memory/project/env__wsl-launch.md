@@ -9,7 +9,7 @@ sources: [run-manual]
 本项目只在 WSL（Linux 用户态）下构建与运行，Windows 原生 Go 编译不过：`internal/sandbox` 使用了 `syscall.SysProcAttr.Setpgid` 与 `syscall.Kill` 等 Unix-only API。
 
 标准启动方式（在 WSL 终端里）：
-`cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/ai_agent && bash scripts/run-wsl.sh -interactive`
+`cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/agent-harness && bash scripts/run-wsl.sh -interactive`
 
 脚本会 `exec go run ./cmd/harness "$@"`，并预建 `runlog/ai-agent/` 下的 memory 与 var 目录。Go 工具链用 `/usr/local/go/bin/go`（1.22）。
 

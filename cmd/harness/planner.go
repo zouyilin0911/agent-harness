@@ -8,9 +8,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/llm"
-	"github.com/zouyilin0911/ai_agent/internal/schema"
-	"github.com/zouyilin0911/ai_agent/internal/super"
+	"github.com/zouyilin0911/agent-harness/internal/llm"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/super"
 )
 
 // llmPlanner 用模型生成 DAG 计划；模型未返回合法 JSON 时直接报错。

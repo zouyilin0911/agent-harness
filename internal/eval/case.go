@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zouyilin0911/ai_agent/internal/event"
-	"github.com/zouyilin0911/ai_agent/internal/loop"
-	"github.com/zouyilin0911/ai_agent/internal/memory"
-	"github.com/zouyilin0911/ai_agent/internal/policy"
-	"github.com/zouyilin0911/ai_agent/internal/sandbox"
-	"github.com/zouyilin0911/ai_agent/internal/tools"
+	"github.com/zouyilin0911/agent-harness/internal/event"
+	"github.com/zouyilin0911/agent-harness/internal/loop"
+	"github.com/zouyilin0911/agent-harness/internal/memory"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/sandbox"
+	"github.com/zouyilin0911/agent-harness/internal/tools"
 )
 
 // Case 是一个重放用例：一份录制事件 + 期望指标 + 可选的种子文件。

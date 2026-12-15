@@ -13,7 +13,7 @@
 
 ```bash
 # 离线跑（不需要模型，验证链路）
-wsl.exe -e bash -lc 'export PATH=$PATH:/usr/local/go/bin; cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/ai_agent && \
+wsl.exe -e bash -lc 'export PATH=$PATH:/usr/local/go/bin; cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/agent-harness && \
   go run ./cmd/harness -fake -dir var/sandboxes/t1 -task "读 main.go，修掉 sum 的 bug，然后跑 go test"'
 ```
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zouyilin0911/ai_agent/internal/blob"
+	"github.com/zouyilin0911/agent-harness/internal/blob"
 )
 
 func newBlobTool(t *testing.T) (Tool, *blob.Store, string) {

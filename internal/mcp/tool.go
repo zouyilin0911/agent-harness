@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/zouyilin0911/ai_agent/internal/policy"
-	"github.com/zouyilin0911/ai_agent/internal/tools"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/tools"
 )
 
 const maxToolOutput = 8 * 1024

@@ -1,4 +1,4 @@
-# ai_agent — Go Agent Harness
+# agent-harness — Go Agent Harness
 
 一个用 Go 写的 AI Agent 执行内核。当前处于 **C 档（最小可运行版本）**，目标是把"读文件 → 改文件 → 跑命令 → 收尾"这条最小闭环跑通，并且**每一步都能回放**。
 
@@ -256,7 +256,7 @@ run 级错误、结束原因、是否发生压缩。容差写在 `cases/<name>/c
 
 ```bash
 export PATH="$PATH:/usr/local/go/bin"
-cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/ai_agent
+cd /mnt/d/workspace/project/go/src/github.com/zouyilin0911/agent-harness
 go run ./cmd/harness -interactive -dir var/sandboxes/chat
 ```
 

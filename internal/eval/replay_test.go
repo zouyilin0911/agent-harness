@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zouyilin0911/ai_agent/internal/llm"
-	"github.com/zouyilin0911/ai_agent/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/llm"
+	"github.com/zouyilin0911/agent-harness/internal/schema"
 )
 
 // 录制时没开 RecordAssistant：必须明确报错，不能静默回放空回复。

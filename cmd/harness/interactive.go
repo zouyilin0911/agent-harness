@@ -7,8 +7,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/zouyilin0911/ai_agent/internal/policy"
-	"github.com/zouyilin0911/ai_agent/internal/termio"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/termio"
 )
 
 const interactiveHelp = `commands:

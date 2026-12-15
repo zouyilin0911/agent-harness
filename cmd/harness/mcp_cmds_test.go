@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/zouyilin0911/ai_agent/internal/mcp"
+	"github.com/zouyilin0911/agent-harness/internal/mcp"
 )
 
 func TestResolveMCPHomeUsesDefaultHome(t *testing.T) {

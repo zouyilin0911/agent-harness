@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zouyilin0911/ai_agent/internal/policy"
+	"github.com/zouyilin0911/agent-harness/internal/policy"
 )
 
 // authorize 要能优先用 Authorizer，其次回退到旧 Approver（兼容测试与第三方注入）。
