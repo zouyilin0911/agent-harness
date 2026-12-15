@@ -71,12 +71,47 @@ func buildProvider(fake bool, cfg config.Config, apiKey string) (llm.Provider, s
 	if fake {
 		return llm.NewDefaultFakeProvider(), "fake", nil
 	}
+	timeout := time.Duration(cfg.LLM.TimeoutSeconds) * time.Second
+
+	// 多模型模式：llm.models 非空时构建 ModelRouter，按 priority 故障转移。
+	if len(cfg.LLM.Models) > 0 {
+		candidates := make([]llm.RoutedCandidate, 0, len(cfg.LLM.Models))
+		primaryName := ""
+		for _, m := range cfg.LLM.Models {
+			if strings.TrimSpace(m.Model) == "" {
+				continue
+			}
+			key := m.ResolveKey(cfg.LLM)
+			p := llm.NewOpenAI(m.BaseURL, key, m.Model)
+			if timeout > 0 {
+				p.Timeout = timeout
+				p.Client.Timeout = timeout
+			}
+			if primaryName == "" {
+				primaryName = m.Model
+			}
+			candidates = append(candidates, llm.RoutedCandidate{
+				Name:         m.Name,
+				Model:        m.Model,
+				Priority:     m.Priority,
+				PriceRatio:   m.PriceRatio,
+				ContextLimit: m.ContextLimit,
+				Provider:     p,
+			})
+		}
+		if len(candidates) == 0 {
+			return nil, "", fmt.Errorf("llm: no valid models in llm.models")
+		}
+		router := llm.NewModelRouter(candidates, 0)
+		return router, primaryName, nil
+	}
+
+	// 单模型模式（向后兼容）。
 	if strings.TrimSpace(cfg.LLM.Model) == "" {
 		return nil, "", fmt.Errorf("llm: model must not be empty")
 	}
 	provider := llm.NewOpenAI(cfg.LLM.BaseURL, apiKey, cfg.LLM.Model)
-	if cfg.LLM.TimeoutSeconds > 0 {
-		timeout := time.Duration(cfg.LLM.TimeoutSeconds) * time.Second
+	if timeout > 0 {
 		provider.Timeout = timeout
 		provider.Client.Timeout = timeout
 	}

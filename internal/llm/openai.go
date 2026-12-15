@@ -117,7 +117,7 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 		}
 		resp, err := client.Do(httpReq)
 		if err != nil {
-			lastErr = fmt.Errorf("llm: request failed: %w", err)
+			lastErr = &ClassError{Class: ClassRetryable, Err: fmt.Errorf("llm: request failed: %w", err)}
 			if attempt < maxRetries && ctx.Err() == nil {
 				if sleepErr := sleepContext(ctx, retryDelays[attempt]); sleepErr != nil {
 					return nil, fmt.Errorf("llm: retry canceled: %w", sleepErr)
@@ -130,7 +130,7 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 		resp.Body.Close()
 		if readErr != nil {
-			lastErr = fmt.Errorf("llm: read response failed: %w", readErr)
+			lastErr = &ClassError{Class: ClassRetryable, Err: fmt.Errorf("llm: read response failed: %w", readErr)}
 			if attempt < maxRetries && ctx.Err() == nil {
 				if sleepErr := sleepContext(ctx, retryDelays[attempt]); sleepErr != nil {
 					return nil, fmt.Errorf("llm: retry canceled: %w", sleepErr)
@@ -141,7 +141,8 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 		}
 
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			lastErr = fmt.Errorf("llm: server returned status %d: %s", resp.StatusCode, truncateBody(data))
+			lastErr = wrapStatusError(resp.StatusCode, truncateBody(data),
+				fmt.Sprintf("server returned status %d: %s", resp.StatusCode, truncateBody(data)))
 			if attempt < maxRetries && ctx.Err() == nil {
 				if sleepErr := sleepContext(ctx, retryDelays[attempt]); sleepErr != nil {
 					return nil, fmt.Errorf("llm: retry canceled: %w", sleepErr)
@@ -161,7 +162,8 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 				retry.ServerTools = nil
 				return p.Chat(ctx, retry)
 			}
-			return nil, fmt.Errorf("llm: server returned status %d: %s", resp.StatusCode, truncateBody(data))
+			return nil, wrapStatusError(resp.StatusCode, truncateBody(data),
+				fmt.Sprintf("server returned status %d: %s", resp.StatusCode, truncateBody(data)))
 		}
 		return parseChatResponse(data)
 	}

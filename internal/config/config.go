@@ -62,6 +62,10 @@ type SandboxConfig struct {
 
 // LLMConfig 是模型网关配置。
 type LLMConfig struct {
+	// Models 是模型配置列表，按 priority 升序依次尝试；为空则回退到
+	// 下方的单模型字段（BaseURL/Model/APIKey），保持向后兼容。
+	Models []ModelConfig `json:"models"`
+
 	BaseURL        string  `json:"base_url"`
 	Model          string  `json:"model"`
 	APIKey         string  `json:"api_key"`
@@ -72,6 +76,26 @@ type LLMConfig struct {
 	// 走服务端工具时 DeepSeek 只收 token 费，不按次收费；
 	// 直连 /v1/tools/search 才是按次计费的那条路。
 	WebSearch string `json:"web_search"`
+}
+
+// ModelConfig 是单个模型后端配置，是「多模型 + 优先级切换」的最小单元。
+type ModelConfig struct {
+	// Name 是唯一标识，用于日志与打点；空值回退到 Model。
+	Name      string `json:"name"`
+	BaseURL   string `json:"base_url"`
+	APIKey    string `json:"api_key"`
+	APIKeyEnv string `json:"api_key_env"`
+	Model     string `json:"model"`
+	// Priority 越小越优先，[0] 为默认主模型。
+	Priority int `json:"priority"`
+	// PriceRatio 相对基准价格倍率；切换时超过上限会被拒绝（防向上跨档兜底）。
+	PriceRatio float64 `json:"price_ratio"`
+	// ContextLimit 是该模型的上下文窗口上限（token 数）。切换模型时，
+	// 压缩水位与硬边界要按「目标模型」的窗口重新判定，而不是沿用主模型的
+	// 全局阈值——不同模型的窗口大小和 tokenizer 切分差异很大，写死会
+	// 出现「切到小窗口模型塞不下」或「明明还空却提前压缩」。
+	// 0 表示未显式声明，回退到全局 Harness.ContextLimit。
+	ContextLimit int `json:"context_limit"`
 }
 
 // HarnessConfig 是运行期配置。
@@ -204,6 +228,9 @@ func Merge(base, override Config) Config {
 	if override.LLM.APIKey != "" {
 		out.LLM.APIKey = override.LLM.APIKey
 	}
+	if override.LLM.Models != nil {
+		out.LLM.Models = append([]ModelConfig(nil), override.LLM.Models...)
+	}
 	if override.LLM.APIKeyEnv != "" {
 		out.LLM.APIKeyEnv = override.LLM.APIKeyEnv
 	}
@@ -310,4 +337,26 @@ func (c Config) ResolveAPIKey() (string, string) {
 		}
 	}
 	return "", "none"
+}
+
+// ResolveKey 按 api_key > api_key_env 的顺序解析单个模型的 key。
+// 若两者都为空，回退到全局 LLMConfig 的 key（兼容「单 key 走多模型」的场景）。
+func (m ModelConfig) ResolveKey(global LLMConfig) string {
+	if strings.TrimSpace(m.APIKey) != "" {
+		return strings.TrimSpace(m.APIKey)
+	}
+	if env := strings.TrimSpace(m.APIKeyEnv); env != "" {
+		if value := strings.TrimSpace(os.Getenv(env)); value != "" {
+			return value
+		}
+	}
+	if strings.TrimSpace(global.APIKey) != "" {
+		return strings.TrimSpace(global.APIKey)
+	}
+	if env := strings.TrimSpace(global.APIKeyEnv); env != "" {
+		if value := strings.TrimSpace(os.Getenv(env)); value != "" {
+			return value
+		}
+	}
+	return ""
 }

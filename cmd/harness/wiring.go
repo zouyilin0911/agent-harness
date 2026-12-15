@@ -283,6 +283,15 @@ func buildAgent(o options, s settings, cfg config.Config, lay layout, rt *runtim
 	if err != nil {
 		return nil, fmt.Errorf("init provider failed: %w", err)
 	}
+	// 多模型路由：把上下文硬边界收紧到「候选池里最小的模型窗口」。
+	// 切换后可能落到窗口更小的模型，若仍沿用主模型的全局阈值，会「塞不下」。
+	// 取 min(全局, 最小候选窗口) 是最保守且低风险的兜底。
+	if router, ok := provider.(*llm.ModelRouter); ok {
+		if minLimit := router.ContextLimit(); minLimit > 0 && (s.contextLimit == 0 || minLimit < s.contextLimit) {
+			logx.Infof(rt.logCtx, "context limit clamped to %d (min of model router candidates)", minLimit)
+			s.contextLimit = minLimit
+		}
+	}
 	serverTools, err := resolveServerTools(cfg.LLM.WebSearch, o.fake)
 	if err != nil {
 		return nil, fmt.Errorf("invalid web-search config: %w", err)

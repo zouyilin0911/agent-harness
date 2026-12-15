@@ -6,7 +6,27 @@
     "api_key_env": "TOKEN_HUB_APIKEY",
     "temperature": 0.2,
     "timeout_seconds": 120,
-    "web_search": "deepseek"
+    "web_search": "deepseek",
+    "models": [
+      {
+        "name": "primary",
+        "base_url": "https://cn-api.tokenhub.com/v1",
+        "model": "deepseek-v4.1-flash",
+        "api_key_env": "TOKEN_HUB_APIKEY",
+        "priority": 0,
+        "price_ratio": 1.0,
+        "context_limit": 128000
+      },
+      {
+        "name": "backup-deepseek",
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-chat",
+        "api_key_env": "DEEPSEEK_APIKEY",
+        "priority": 1,
+        "price_ratio": 1.2,
+        "context_limit": 64000
+      }
+    ]
   },
   "harness": {
     "max_steps": 16,
