@@ -289,6 +289,10 @@ func buildAgent(o options, s settings, cfg config.Config, lay layout, rt *runtim
 	if router, ok := provider.(*llm.ModelRouter); ok {
 		if minLimit := router.ContextLimit(); minLimit > 0 && (s.contextLimit == 0 || minLimit < s.contextLimit) {
 			logx.Infof(rt.logCtx, "context limit clamped to %d (min of model router candidates)", minLimit)
+			// 压缩水位按同一比例收紧，否则下游 loop 会再次 clamp 并打 warn。
+			if s.compactTokens > 0 && s.contextLimit > 0 {
+				s.compactTokens = int(float64(s.compactTokens) * float64(minLimit) / float64(s.contextLimit))
+			}
 			s.contextLimit = minLimit
 		}
 	}

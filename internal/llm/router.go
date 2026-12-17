@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+
+	"github.com/zouyilin0911/agent-harness/internal/logx"
 )
 
 // MaxFallbackPriceRatio 是切换到备选模型时允许的价格倍率上限。
@@ -112,14 +114,18 @@ func (r *ModelRouter) Chat(ctx context.Context, req Request) (*Response, error) 
 		return nil, errors.New("llm: router has no models")
 	}
 	attempts := 0
+	attempted := false
+	var lastErr error
 	for _, m := range r.models {
-		// 价格护栏：切到更高价模型前检查倍率（首个模型不限制）。
-		if attempts > 0 && m.priceRatio > r.maxRatio {
-			return nil, fmt.Errorf("llm: refusing to fallback to %s (price ratio %.2f exceeds %.2f)", m.name, m.priceRatio, r.maxRatio)
-		}
 		if !m.breaker.allow() {
 			continue // 熔断打开，跳过
 		}
+		// 价格护栏：只对「实际切换到的」模型检查倍率，首个实际尝试的模型不限制。
+		// 用 attempted 而非 attempts>0——后者在首个模型被熔断跳过时会漏检高价模型。
+		if attempted && m.priceRatio > r.maxRatio {
+			return nil, fmt.Errorf("llm: refusing to fallback to %s (price ratio %.2f exceeds %.2f)", m.name, m.priceRatio, r.maxRatio)
+		}
+		attempted = true
 		attempts++
 		resp, err := m.provider.Chat(ctx, req)
 		if err == nil {
@@ -132,16 +138,24 @@ func (r *ModelRouter) Chat(ctx context.Context, req Request) (*Response, error) 
 			r.emit(Attempt{Model: m.model, ProviderName: m.name, FallbackReason: "canceled", Attempts: attempts, Err: err})
 			return nil, err
 		}
+		lastErr = err
 		cls := Classify(err)
 		if cls != ClassRetryable {
-			// 不可恢复：不切换，直接失败。
+			// 不可恢复：不切换，直接失败；配额/鉴权是重要运营信号，显式告警。
+			if cls == ClassQuota || cls == ClassAuth {
+				logx.Warnf(ctx, "llm: model %s (%s) %s, not switching: %v", m.name, m.model, cls, err)
+			}
 			r.emit(Attempt{Model: m.model, ProviderName: m.name, FallbackReason: string(cls), Attempts: attempts, Err: err})
 			return nil, err
 		}
 		m.breaker.onFailure()
 		r.emit(Attempt{Model: m.model, ProviderName: m.name, FallbackReason: "fallback", Attempts: attempts, Err: err})
 	}
-	return nil, errors.New("llm: all models exhausted")
+	if lastErr != nil {
+		// 保留最后一个模型的具体错误，便于线上定位（配额/鉴权/5xx 区分）。
+		return nil, fmt.Errorf("llm: all models exhausted, last error: %w", lastErr)
+	}
+	return nil, errors.New("llm: all models exhausted (all breakers open)")
 }
 
 func (r *ModelRouter) emit(a Attempt) {

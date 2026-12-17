@@ -33,6 +33,11 @@ type OpenAI struct {
 	Timeout time.Duration
 	Client  *http.Client
 
+	// MaxRetries 是单个 provider 内的重试次数。NewOpenAI 默认 maxRetries。
+	// ModelRouter 模式下设为 0：重试交给路由层做（快速切下一优先级），
+	// 避免「每模型内部重试 × 候选数」把故障时的请求数放大 N 倍。
+	MaxRetries int
+
 	// serverToolsOff 在网关拒绝服务端工具（400）后置位，避免每次请求都撞一次墙。
 	// 用 int32 + atomic 而不是 atomic.Bool，保持对旧 Go 工具链的兼容。
 	serverToolsOff int32
@@ -41,11 +46,12 @@ type OpenAI struct {
 // NewOpenAI 创建 Provider。baseURL 形如 https://api.deepseek.com/v1。
 func NewOpenAI(baseURL, apiKey, model string) *OpenAI {
 	return &OpenAI{
-		BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		APIKey:  strings.TrimSpace(apiKey),
-		Model:   strings.TrimSpace(model),
-		Timeout: requestTimeout,
-		Client:  &http.Client{Timeout: requestTimeout},
+		BaseURL:    strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		APIKey:     strings.TrimSpace(apiKey),
+		Model:      strings.TrimSpace(model),
+		Timeout:    requestTimeout,
+		Client:     &http.Client{Timeout: requestTimeout},
+		MaxRetries: maxRetries,
 	}
 }
 
@@ -100,8 +106,12 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 	defer cancel()
 
 	url := p.BaseURL + "/chat/completions"
+	maxAttempts := p.MaxRetries
+	if maxAttempts < 0 {
+		maxAttempts = 0
+	}
 	var lastErr error
-	for attempt := 0; attempt <= maxRetries; attempt++ {
+	for attempt := 0; attempt <= maxAttempts; attempt++ {
 		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
 			return nil, fmt.Errorf("llm: build request failed: %w", err)
@@ -118,7 +128,7 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 		resp, err := client.Do(httpReq)
 		if err != nil {
 			lastErr = &ClassError{Class: ClassRetryable, Err: fmt.Errorf("llm: request failed: %w", err)}
-			if attempt < maxRetries && ctx.Err() == nil {
+			if attempt < maxAttempts && ctx.Err() == nil {
 				if sleepErr := sleepContext(ctx, retryDelays[attempt]); sleepErr != nil {
 					return nil, fmt.Errorf("llm: retry canceled: %w", sleepErr)
 				}
@@ -131,7 +141,7 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 		resp.Body.Close()
 		if readErr != nil {
 			lastErr = &ClassError{Class: ClassRetryable, Err: fmt.Errorf("llm: read response failed: %w", readErr)}
-			if attempt < maxRetries && ctx.Err() == nil {
+			if attempt < maxAttempts && ctx.Err() == nil {
 				if sleepErr := sleepContext(ctx, retryDelays[attempt]); sleepErr != nil {
 					return nil, fmt.Errorf("llm: retry canceled: %w", sleepErr)
 				}
@@ -141,9 +151,14 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 		}
 
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
-			lastErr = wrapStatusError(resp.StatusCode, truncateBody(data),
-				fmt.Sprintf("server returned status %d: %s", resp.StatusCode, truncateBody(data)))
-			if attempt < maxRetries && ctx.Err() == nil {
+			body := truncateBody(data)
+			lastErr = wrapStatusError(resp.StatusCode, body,
+				fmt.Sprintf("server returned status %d: %s", resp.StatusCode, body))
+			// 配额耗尽是确定性错误：退避重试只会白等并浪费请求，直接返回交给上层告警。
+			if Classify(lastErr) == ClassQuota {
+				return nil, lastErr
+			}
+			if attempt < maxAttempts && ctx.Err() == nil {
 				if sleepErr := sleepContext(ctx, retryDelays[attempt]); sleepErr != nil {
 					return nil, fmt.Errorf("llm: retry canceled: %w", sleepErr)
 				}
@@ -162,8 +177,9 @@ func (p *OpenAI) Chat(ctx context.Context, req Request) (*Response, error) {
 				retry.ServerTools = nil
 				return p.Chat(ctx, retry)
 			}
-			return nil, wrapStatusError(resp.StatusCode, truncateBody(data),
-				fmt.Sprintf("server returned status %d: %s", resp.StatusCode, truncateBody(data)))
+			body := truncateBody(data)
+			return nil, wrapStatusError(resp.StatusCode, body,
+				fmt.Sprintf("server returned status %d: %s", resp.StatusCode, body))
 		}
 		return parseChatResponse(data)
 	}

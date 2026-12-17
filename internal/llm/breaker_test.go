@@ -54,6 +54,21 @@ func TestBreakerNeedsMinSamples(t *testing.T) {
 	}
 }
 
+// 低失败率下不应熔断：成功必须计入失败率的分母。
+// 回归测试：此前 onSuccess 不计 requests，95 成功 + 5 失败仍会被判 100% 失败率。
+func TestBreakerDoesNotOpenOnLowFailureRate(t *testing.T) {
+	b := newBreaker()
+	for i := 0; i < 95; i++ {
+		b.onSuccess()
+	}
+	for i := 0; i < 5; i++ {
+		b.onFailure()
+	}
+	if b.open {
+		t.Fatal("breaker must not open at 5% failure rate")
+	}
+}
+
 // 半开态下探测失败会重置成功计数并重新进入冷却。
 func TestBreakerHalfOpenFailureRetries(t *testing.T) {
 	b := newBreaker()

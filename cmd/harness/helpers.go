@@ -83,6 +83,9 @@ func buildProvider(fake bool, cfg config.Config, apiKey string) (llm.Provider, s
 			}
 			key := m.ResolveKey(cfg.LLM)
 			p := llm.NewOpenAI(m.BaseURL, key, m.Model)
+			// 重试收口到路由层：候选后端不在内部退避重试，故障直接切下一优先级，
+			// 避免「单模型重试次数 × 候选数」把故障请求数放大。
+			p.MaxRetries = 0
 			if timeout > 0 {
 				p.Timeout = timeout
 				p.Client.Timeout = timeout

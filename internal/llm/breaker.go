@@ -68,7 +68,11 @@ func (b *breakerState) onSuccess() {
 			b.cooldown = 0
 			b.halfOpenSuccesses = 0
 		}
+		return
 	}
+	// 关闭态的成功必须计入分母，否则失败率恒为 100%，
+	// 「95 次成功 + 5 次失败」也会被误判为故障而熔断。
+	b.requests++
 }
 
 // onFailure 记录一次失败；失败率超阈值会打开熔断。

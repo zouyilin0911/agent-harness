@@ -118,6 +118,31 @@ func TestOpenAIRetriesOn429(t *testing.T) {
 	}
 }
 
+// 配额耗尽（insufficient_quota）是确定性错误，不应退避重试——只打一次。
+func TestOpenAIDoesNotRetryOnQuota(t *testing.T) {
+	var calls int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"insufficient_quota"}}`))
+	}))
+	defer server.Close()
+
+	provider := NewOpenAI(server.URL, "", "test-model")
+	_, err := provider.Chat(context.Background(), Request{
+		Messages: []schema.Message{{Role: schema.RoleUser, Content: "hello"}},
+	})
+	if err == nil {
+		t.Fatal("Chat: want quota error, got nil")
+	}
+	if Classify(err) != ClassQuota {
+		t.Fatalf("class = %q, want quota", Classify(err))
+	}
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Fatalf("calls = %d, want 1 (quota must not retry)", got)
+	}
+}
+
 // 三家 provider 报缓存用的字段名各不相同，这里锁死三条解析路径：
 // OpenAI 的 prompt_tokens_details、DeepSeek 的 prompt_cache_hit_tokens、
 // 以及只有 miss 字段时反推 hit。

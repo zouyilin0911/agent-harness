@@ -13,7 +13,8 @@ type ErrorClass string
 const (
 	// ClassRetryable 可恢复：退避后重试，或切换到下一优先级模型。
 	ClassRetryable ErrorClass = "retryable"
-	// ClassQuota 配额/余额耗尽：熔断该通道 + 告警，不重试不切换。
+	// ClassQuota 配额/余额耗尽：告警，不重试不切换。
+	// 配额通常是账号级问题，切到备用模型只会白费备用额度，故不熔断不切换。
 	ClassQuota ErrorClass = "quota"
 	// ClassBadRequest 请求本身有问题（参数错、base_url 错）：改请求，不切模型。
 	ClassBadRequest ErrorClass = "bad_request"
