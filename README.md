@@ -694,4 +694,6 @@ go run ./cmd/harness -mcp-remove fs
 
 ## 许可
 
-个人项目，未定。上游参考项目（OpenHands / Gemini CLI / OpenManus）的许可证见 `references/` 与各调研文档。
+本项目采用 **MIT License**，详见 [LICENSE](LICENSE)。
+
+上游参考项目（OpenHands / Gemini CLI / OpenManus）的许可证见 `references/` 与各调研文档。
