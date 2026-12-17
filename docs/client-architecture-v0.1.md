@@ -28,8 +28,11 @@
 | D10 | 协议版本 | `initialize` 握手 + `protocol_version`，主版本不兼容 fail fast | 多客户端必然版本漂移 | — |
 | D11 | 多工作目录 | Thread 绑定**一组工作区**（多 root），相对路径只在 primary 解析、绝对路径可落任一工作区；**会话中途不增删工作区** | 单 root 不够用（多仓库 / monorepo 子目录）；动态改会让 system prompt 前缀失效，打穿缓存 | 若能接受缓存断裂，可开放 `workspace.add` |
 | D12 | 工作目录外授权 | 运行时白名单外路径走**同一个反向审批通道**，批准后在**会话内临时加入 external scope**；不进 system prompt | 复用 `policy.Engine` 与 UI 审批卡片；不改 prompt 才能保住前缀缓存 | — |
+| D13 | 仓库边界 | **全部放当前仓库**，多目录 + 多 `go.mod`（monorepo）；客户端不另起仓库 | 协议是原子契约，跨仓库要同时改两边 + 版本号对齐 + 发版顺序；`internal/protocol` 依赖 `internal/` 可见性（只能同 module 路径前缀 import）；现有 `go.mod` 已有 `replace ../zlog` 多模块先例 | 客户端要独立开源/独立贡献者/独立许可证时再拆 |
 
 **D4 的 CGO 说明**：主仓库保持"零第三方依赖、无 CGO"；桌面壳放在 `client/desktop/` 独立 go.mod，CGO 只出现在那里，不污染 harness 构建。
+
+**D13 的关键实现约束**：客户端独立 `go.mod` 的 **module 名必须保留 `github.com/zouyilin0911/agent-harness/` 前缀**（如 `github.com/zouyilin0911/agent-harness/client/desktop`），否则 Go 的 `internal/` 规则会让它无法 import 共享协议包。靠 `replace` 指向本地根目录，不需要发到远端。
 
 **D11/D12 的共同前提**：工作区在 `thread.create` 时一次定死并写进 system prompt（稳定前缀）；运行时的外部授权只作为**工具层临时放行**，不触碰 prompt。这两件事的边界不能混。
 
@@ -82,6 +85,51 @@ cmd/harness/       # 原 CLI 不动，继续独立跑
 - `harnessd attach --stdio`：连 socket 后进入桥接模式；daemon 不在时**明确报错**，不静默启动第二个实例。
 - `harnessd status`：输出版本、协议版本、活跃 thread 数、socket 路径。
 - 客户端每次启动先 `start --if-needed` 再 `attach`。
+
+### 2.2 仓库与模块边界（D13 展开）
+
+**结论：一个 git 仓库，四个模块目录。** 不新起客户端仓库，也不把协议拆成独立仓库。
+
+```
+agent-harness/                          ← 唯一 git 仓库，唯一 module 根
+├─ go.mod                               ← module github.com/zouyilin0911/agent-harness (go 1.22)
+│                                          主模块：内核 + harnessd，纯 Go、无 CGO
+├─ cmd/
+│  ├─ harness/                          ← 现有 CLI（不动）
+│  └─ harnessd/                         ← 新增常驻服务
+├─ internal/
+│  ├─ protocol/                         ← 新增：协议类型 + JSONL 帧编解码（两端共享契约）
+│  │                                      放在 internal/ 下，靠 module 路径前缀共享给客户端
+│  ├─ thread/ appserver/ ...            ← 本次新增包
+│  └─ (现有 schema/event/policy/tools 等不动)
+├─ api/                                 ← 协议文档 + JSON Schema（给 TS 前端生成类型用）
+│  └─ protocol.schema.json
+├─ client/
+│  ├─ desktop/                          ← 独立 go.mod（CGO only）
+│  │  ├─ go.mod                         ←   module .../agent-harness/client/desktop
+│  │  │                                 ←   require .../agent-harness v0.0.0
+│  │  │                                 ←   replace .../agent-harness => ../..
+│  │  ├─ main.go                        ←   Wails 入口：进程管理 + IPC 窄动词
+│  │  └─ frontend/                      ←   TS 前端（从 api/protocol.schema.json 生成类型）
+│  └─ web/                              ← 静态资源，go:embed 进 harnessd，无 go.mod
+└─ docs/ scripts/ ...                   ← 保持原位
+```
+
+**为什么不分仓库**（按重要性排序）：
+
+1. **协议是原子契约**。`protocol_version` + 字段改动必须两端同时生效。同仓库一次 commit 搞定；跨仓库要两次 PR、发版顺序（先 server 还是先 client）、老客户端兼容矩阵——为一个个人项目引入这些纯属自找麻烦。
+2. **`internal/protocol` 的可见性规则**。Go 规定 `internal/` 只能被同 module 路径前缀的包 import。客户端如果另起 module 名（如 `agent-client`），就连协议类型都 import 不了，只能复制一份或公开成 `api/`——前者会漂移，后者把内部契约变成对外承诺。
+3. **现有项目已经在用多模块**。`go.mod:11` 的 `replace github.com/zouyilin0911/zlog => ../zlog` 说明本地多模块协作是已验证的路径，不是新模式。
+4. **发版节奏不同不等于仓库要分**。桌面壳独立 `go.mod` 已经给了它独立 tag / 独立构建的能力；daemon 跟内核走。同仓库完全可以两套版本线。
+
+**两个必须写进 CI 的约束**：
+
+- `bash scripts/verify.sh`（gofmt/vet/build/test）只在**主模块**跑；`client/desktop` 的 CGO 构建单独一条 job，在 Windows 上跑，**不能**因为 Wails 依赖拉慢或污染主模块的零依赖状态。
+- 主模块 `go.mod` 里不得出现任何 `require` 指向 `client/desktop`——依赖方向单向：客户端 → 协议，反向禁止。
+
+**什么时候才翻案拆仓库**：客户端要独立开源、有独立贡献者或不同许可证；或协议已冻结且要支持多套异构 server。当前两条都不成立。
+
+**一个额外提醒**：D9 要求项目移到 WSL ext4，但 Windows 客户端的 Wails 构建在 Windows 侧。同仓库意味着两边看同一份代码——建议在 `~/code/agent-harness`（ext4）做主开发，Windows 侧只做壳的构建；不要把仓库同时放 `D:` 和 ext4 两份，否则 `/mnt/d` 的 9P 问题会在客户端构建时再次踩到（node_modules 小文件尤其慢）。
 
 ---
 
@@ -583,7 +631,7 @@ func (s *Scopes) ResolveWithApproval(ctx context.Context, p string) (string, Sco
 
 | 阶段 | 交付 | 涉及文件 | 验收 |
 | --- | --- | --- | --- |
-| **M0 契约** | `docs/protocol-v1.md`（从本方案第 3 节抽出）+ JSON Schema；工作区与 external grant 字段一并签字 | `docs/` | 协议字段签字，不改字段就能写代码 |
+| **M0 契约** | `docs/protocol-v1.md`（从本方案第 3 节抽出）+ `api/protocol.schema.json`；工作区与 external grant 字段一并签字 | `docs/`、`api/` | 协议字段签字，不改字段就能写代码；仓库/模块边界按 2.2 节落地 |
 | **M1 内核服务化** | `internal/thread`、`internal/appserver`（projector / serializer / lease / remote_authorizer）、`cmd/harnessd serve` 骨架；**含 ScopeKind 改造** | 新增 3 包 + 1 cmd；`wiring.go` 加一个 Sink；`policy/risk.go`、`policy/auth.go`、`tools/scope.go` 小改 | Go 测试客户端跑通 fake run；**两工作区下 `write` 不再逐次弹确认**（验 autoAllowed 按 Kind 生效） |
 | **M2 重连与审批** | `event.subscribe` 游标补拉、pending 重放、ticket、lease | `internal/appserver` | 断线重连不丢审批；重复 `client_message_id` 不重复执行；多标签只有一个能批 |
 | **M2.5 目录外授权** | `PathApprover`、`ResolveWithApproval`、`scope_approver.go`、grants.jsonl、敏感路径清单 | `internal/tools/scope.go`、`internal/appserver/scope_approver.go` | 相对/绝对/越界三路径各一用例；越界经 UI 批准后可读写、拒绝后本 thread 不再问；system prompt 逐字节不变（缓存断言） |
@@ -624,6 +672,9 @@ func (s *Scopes) ResolveWithApproval(ctx context.Context, p string) (string, Sco
 | **外部授权 × 沙箱**：授权了但路径被 tmpfs 遮罩，用户以为授权失效 | `scope.granted` 带 `sandbox_visible`，UI 明示；不把"授权"伪装成"一定能访问" |
 | **外部授权的 prompt 纪律靠自觉** | 写成单测（system prompt sha256 断言），不靠 code review；这是最容易被"顺手改一下"破坏的不变量 |
 | `ScopeKind` 改动影响现有 CLI | 新字段留空按 `ScopeKindUser` 处理；`ResolveWithApproval` 是新增方法，原 `Resolve` 不动；`scripts/verify.sh` 全绿才算过 |
+| **客户端 module 名写错导致 `internal/protocol` import 失败** | module 名必须保留 `github.com/zouyilin0911/agent-harness/` 前缀 + `replace => ../..`；CI 加一条 import 检查，别等本地跑才发现问题 |
+| 同仓库但 Wails 依赖污染主模块 | 独立 go.mod + CI 两条 job；主模块 go.mod 禁止反向 require 客户端 |
+| 仓库同时存在 ext4 与 `/mnt/d` 两份 checkout | 明确 ext4 为真源；Windows 侧只构建壳，不做第二份完整 clone |
 
 ---
 

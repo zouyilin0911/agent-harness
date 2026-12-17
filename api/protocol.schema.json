@@ -1,0 +1,336 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zouyilin0911/agent-harness/api/protocol.schema.json",
+  "title": "Harness App Protocol v1",
+  "description": "JSON-RPC 2.0 framed as JSONL. Machine-readable contract for client/web and cmd/harnessd.",
+  "type": "object",
+  "required": ["jsonrpc"],
+  "properties": {
+    "jsonrpc": { "const": "2.0" },
+    "id": { "type": ["integer", "string"] },
+    "method": { "type": "string" },
+    "params": { "type": "object" },
+    "result": {},
+    "error": { "$ref": "#/$defs/RpcError" }
+  },
+  "oneOf": [
+    { "required": ["id", "method"], "description": "request or server-to-client request" },
+    { "required": ["id", "result"], "description": "success response" },
+    { "required": ["id", "error"], "description": "error response" },
+    { "required": ["method"], "not": { "required": ["id"] }, "description": "notification" }
+  ],
+  "$defs": {
+    "RpcError": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "integer",
+          "enum": [-32000, -32001, -32002, -32003, -32004, -32005, -32600]
+        },
+        "message": { "type": "string" }
+      }
+    },
+    "ClientInfo": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "os": { "type": "string" }
+      }
+    },
+    "ServerInfo": {
+      "type": "object",
+      "required": ["version"],
+      "properties": {
+        "version": { "type": "string" },
+        "commit": { "type": "string" },
+        "capabilities": { "type": "array", "items": { "type": "string" } },
+        "reconnect_supported": { "type": "boolean" }
+      }
+    },
+    "InitializeParams": {
+      "type": "object",
+      "required": ["protocol_version", "client"],
+      "properties": {
+        "protocol_version": { "const": 1 },
+        "client": { "$ref": "#/$defs/ClientInfo" },
+        "capabilities": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ContextBreakdown": {
+      "type": "object",
+      "required": ["system", "tools", "messages", "mcp", "skills"],
+      "description": "Token usage split shown in the context popover; values are tokens.",
+      "properties": {
+        "system": { "type": "integer", "minimum": 0 },
+        "tools": { "type": "integer", "minimum": 0 },
+        "messages": { "type": "integer", "minimum": 0 },
+        "mcp": { "type": "integer", "minimum": 0 },
+        "skills": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Workspace": {
+      "type": "object",
+      "required": ["id", "path", "label", "primary", "writable"],
+      "properties": {
+        "id": { "type": "string" },
+        "path": { "type": "string", "description": "WSL Linux absolute path" },
+        "label": { "type": "string" },
+        "primary": { "type": "boolean", "description": "exactly one per thread" },
+        "writable": { "type": "boolean" },
+        "sensitive": { "type": "boolean", "default": false },
+        "pinned": { "type": "boolean", "description": "pinned workspaces sort first in the sidebar" }
+      }
+    },
+    "ExternalGrant": {
+      "type": "object",
+      "required": ["key", "path", "grant", "ticket", "decided_by"],
+      "properties": {
+        "key": { "type": "string" },
+        "path": { "type": "string" },
+        "label": { "type": "string" },
+        "writable": { "type": "boolean", "default": false },
+        "grant": { "enum": ["once", "session", "always"] },
+        "ticket": { "type": "string" },
+        "decided_by": { "type": "string" },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "ReasoningEffort": { "enum": ["minimal", "low", "medium", "high"] },
+    "PermissionMode": { "enum": ["read-only", "default", "auto", "full"] },
+    "ModelProfile": {
+      "type": "object",
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "type": "string", "description": "model id sent to the gateway" },
+        "label": { "type": "string", "description": "display name in the composer picker" },
+        "provider": { "type": "string" },
+        "base_url": { "type": "string" },
+        "context_limit": { "type": "integer", "minimum": 1 },
+        "reasoning": { "type": "array", "items": { "$ref": "#/$defs/ReasoningEffort" } },
+        "default_reasoning": { "$ref": "#/$defs/ReasoningEffort" }
+      }
+    },
+    "Thread": {
+      "type": "object",
+      "required": ["id", "workspaces", "state"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "description": "sidebar display title" },
+        "workspace_id": { "type": "string", "description": "owning workspace for sidebar grouping" },
+        "pinned": { "type": "boolean", "description": "pinned threads sort first inside a workspace" },
+        "workspaces": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Workspace" },
+          "minItems": 1
+        },
+        "model": { "type": "string" },
+        "reasoning": { "$ref": "#/$defs/ReasoningEffort" },
+        "permission": { "$ref": "#/$defs/PermissionMode" },
+        "branch": { "type": "string", "description": "worktree branch shown in the composer bar" },
+        "worktree": { "type": "string", "description": "worktree display path/label" },
+        "context_used_tokens": { "type": "integer", "minimum": 0 },
+        "context_limit": { "type": "integer", "minimum": 1 },
+        "context_breakdown": { "$ref": "#/$defs/ContextBreakdown" },
+        "policy_digest": { "type": "string" },
+        "state": { "enum": ["idle", "running", "waiting_approval", "completed", "failed", "cancelled"] },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" }
+      }
+    },
+    "ItemType": {
+      "enum": [
+        "user_message", "assistant_message", "reasoning", "tool_call", "tool_result",
+        "file_change", "approval", "scope_grant", "sub_agent", "final"
+      ]
+    },
+    "Item": {
+      "type": "object",
+      "required": ["id", "cursor", "thread_id", "type", "status"],
+      "properties": {
+        "id": { "type": "string" },
+        "cursor": { "type": "integer", "minimum": 1, "description": "monotonic per thread; reconnect cursor" },
+        "thread_id": { "type": "string" },
+        "turn_id": { "type": "string" },
+        "run_id": { "type": "string" },
+        "seq": { "type": "integer", "description": "original seq in run-scoped events.jsonl" },
+        "type": { "$ref": "#/$defs/ItemType" },
+        "status": { "enum": ["in_progress", "completed", "failed"] },
+        "payload": { "type": "object" }
+      }
+    },
+    "PolicyRequest": {
+      "type": "object",
+      "required": ["tool", "category", "summary"],
+      "properties": {
+        "tool": { "type": "string" },
+        "category": {
+          "enum": ["delete", "overwrite", "move", "exec", "write-software", "mcp-call", "network", "external-scope"]
+        },
+        "level": { "enum": ["low", "medium", "high"] },
+        "scope": { "type": "string" },
+        "targets": { "type": "array", "items": { "type": "string" } },
+        "reversible": { "type": "boolean" },
+        "summary": { "type": "string" },
+        "details": { "type": "array", "items": { "type": "string" } },
+        "preview": { "type": "string" }
+      }
+    },
+    "ApprovalRequest": {
+      "type": "object",
+      "required": ["ticket", "thread_id", "kind", "expires_at"],
+      "properties": {
+        "ticket": { "type": "string", "description": "HMAC-signed, one-time; never in URL or logs" },
+        "thread_id": { "type": "string" },
+        "turn_id": { "type": "string" },
+        "item_id": { "type": "string" },
+        "kind": { "enum": ["action", "scope"] },
+        "request": { "$ref": "#/$defs/PolicyRequest" },
+        "path": { "type": "string" },
+        "operation": { "type": "string" },
+        "suggest": { "enum": ["file", "parent"] },
+        "sandbox_visible": { "type": "boolean" },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "ApprovalResolve": {
+      "type": "object",
+      "required": ["ticket", "decision"],
+      "properties": {
+        "ticket": { "type": "string" },
+        "decision": { "enum": ["allow", "deny"] },
+        "grant": { "enum": ["once", "session", "always"], "default": "once" },
+        "writable": { "type": "boolean", "default": false, "description": "only for kind=scope" }
+      }
+    },
+    "FileEntry": {
+      "type": "object",
+      "required": ["name", "path", "kind"],
+      "properties": {
+        "name": { "type": "string" },
+        "path": { "type": "string", "description": "path relative to workspace root" },
+        "kind": { "enum": ["dir", "file"] },
+        "size": { "type": "integer" },
+        "mode": { "type": "string" },
+        "workspace_id": { "type": "string" },
+        "status": { "enum": ["modified", "added", "deleted", "untracked"], "description": "git-like change marker" },
+        "additions": { "type": "integer", "minimum": 0 },
+        "deletions": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "DiffHunk": {
+      "type": "object",
+      "required": ["lines"],
+      "properties": {
+        "header": { "type": "string" },
+        "lines": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "FileDiff": {
+      "type": "object",
+      "required": ["path", "hunks"],
+      "properties": {
+        "path": { "type": "string" },
+        "additions": { "type": "integer", "minimum": 0 },
+        "deletions": { "type": "integer", "minimum": 0 },
+        "hunks": { "type": "array", "items": { "$ref": "#/$defs/DiffHunk" } },
+        "truncated": { "type": "boolean", "default": false }
+      }
+    },
+    "BackgroundTask": {
+      "type": "object",
+      "required": ["task_id", "turn_id", "title", "state"],
+      "properties": {
+        "task_id": { "type": "string" },
+        "turn_id": { "type": "string" },
+        "title": { "type": "string" },
+        "state": { "enum": ["running", "completed", "failed", "cancelled"] },
+        "progress": { "type": "number", "minimum": 0, "maximum": 1 },
+        "started_at": { "type": "string" },
+        "finished_at": { "type": "string" }
+      }
+    },
+    "UsageSummary": {
+      "type": "object",
+      "required": ["range", "total"],
+      "properties": {
+        "range": { "enum": ["24h", "7d", "all"] },
+        "total": {
+          "type": "object",
+          "properties": {
+            "prompt_tokens": { "type": "integer" },
+            "completion_tokens": { "type": "integer" },
+            "total_tokens": { "type": "integer" },
+            "cached_tokens": { "type": "integer" }
+          }
+        },
+        "cache_hit_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "by_model": { "type": "array", "items": { "type": "object" } },
+        "trend": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "MonitorSnapshot": {
+      "type": "object",
+      "required": ["threads_active", "background_running"],
+      "properties": {
+        "threads_active": { "type": "integer" },
+        "background_running": { "type": "integer" },
+        "tools": { "type": "array", "items": { "type": "object" } },
+        "system": { "type": "object" }
+      }
+    },
+    "ConfigView": {
+      "type": "object",
+      "required": ["default_model", "models", "credentials"],
+      "description": "Redacted config. api_key plaintext must never appear.",
+      "properties": {
+        "default_model": { "type": "string", "description": "id of the default model in models[]" },
+        "models": { "type": "array", "items": { "$ref": "#/$defs/ModelProfile" } },
+        "default_reasoning": { "$ref": "#/$defs/ReasoningEffort" },
+        "permission_mode": { "$ref": "#/$defs/PermissionMode" },
+        "temperature": { "type": "number" },
+        "web_search": { "enum": ["deepseek", "off"] },
+        "max_steps": { "type": "integer" },
+        "context_limit": { "type": "integer" },
+        "compact_at_tokens": { "type": "integer" },
+        "tool_result_chars": { "type": "integer" },
+        "memory_budget_chars": { "type": "integer" },
+        "sandbox_backend": { "type": "string" },
+        "sandbox_available": { "type": "array", "items": { "type": "string" } },
+        "auto_approve": { "type": "boolean" },
+        "data_dir": { "type": "string" },
+        "credentials": {
+          "type": "object",
+          "required": ["configured", "key_source"],
+          "properties": {
+            "configured": { "type": "boolean" },
+            "key_source": { "type": "string", "enum": ["config", "env", "envfile", "none"] },
+            "masked_tail": { "type": "string" }
+          }
+        }
+      }
+    },
+    "AuditEntry": {
+      "type": "object",
+      "required": ["id", "at", "kind"],
+      "properties": {
+        "id": { "type": "string" },
+        "at": { "type": "string" },
+        "kind": { "enum": ["approval.decision", "tool.call", "scope.grant", "run.error"] },
+        "tool": { "type": "string" },
+        "category": { "type": "string" },
+        "level": { "enum": ["low", "medium", "high"] },
+        "scope": { "type": "string" },
+        "targets": { "type": "array", "items": { "type": "string" } },
+        "allow": { "type": "boolean" },
+        "decided_by": { "type": "string" },
+        "grant": { "type": "string" },
+        "reason": { "type": "string" },
+        "duration_ms": { "type": "integer" },
+        "is_error": { "type": "boolean" }
+      }
+    }
+  }
+}

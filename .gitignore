@@ -25,6 +25,11 @@ references/
 /agent-harness
 /harness
 
+# ---- 前端依赖与构建产物（client/web 与 client/desktop 通用）----
+node_modules/
+client/*/dist/
+client/*/.vite/
+
 # ---- 编辑器 / 系统 ----
 .workbuddy/
 .idea/
