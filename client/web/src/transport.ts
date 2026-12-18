@@ -590,6 +590,12 @@ export class MockTransport extends BaseTransport {
           } },
         });
         this.askApproval(turnId, tid);
+        // 对话过程中派生一个后台任务：胶囊显示在输入框上方，不依赖手动「后台」按钮
+        this.later(() => {
+          if (this.cancelled.has(turnId)) return;
+          const bgTurn = 'tu_bg_' + Math.random().toString(36).slice(2, 6);
+          this.simulateBackground(bgTurn, `整理 ${input.slice(0, 12) || '本轮'} 的改动`, tid, model, limit);
+        }, 1400);
       }
     };
     this.later(tick, 200);

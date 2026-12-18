@@ -35,7 +35,6 @@ app.innerHTML = `
       <div id="menu" class="menu hidden">
         <button data-act="browser"><span>🌐</span>打开浏览器</button>
         <button data-act="changes"><span>±</span>查看变更</button>
-        <button data-act="new"><span>＋</span>新建临时对话</button>
         <div class="menu-sep"></div>
         <div class="menu-label">产物 <span>3</span> ▾</div>
         <button class="artifact" data-act="artifact"><span>📄</span>README.md</button>
@@ -46,6 +45,13 @@ app.innerHTML = `
   </header>
   <main class="layout">
     <aside class="sidebar">
+      <div class="side-new">
+        <button class="new-chat-btn" id="new-chat" title="新建对话（选择工作区）" aria-label="新建对话" aria-haspopup="menu" aria-expanded="false">
+          <span class="new-chat-ico">＋</span><span class="new-chat-text">新建对话</span>
+          <span class="new-chat-caret">▾</span>
+        </button>
+        <div id="newchat-pop" class="newchat-pop hidden" role="menu" aria-label="选择工作区"></div>
+      </div>
       <section>
         <div class="sec-title">工作区 <span class="hint">workspace</span>
           <button class="mini-btn" id="ws-add-btn" title="添加工作区" aria-label="添加工作区">＋</button></div>
@@ -103,7 +109,6 @@ app.innerHTML = `
             <div class="chip-sel model" id="dd-model"></div>
             <button type="button" id="btn-steer" class="send-alt hidden" title="追加指令到当前轮">追加</button>
             <button type="button" id="btn-edit" class="send-alt hidden" title="修改当前轮指令">修改</button>
-            <button type="button" id="btn-bg" class="send-alt" title="作为后台任务运行">后台</button>
             <button type="button" id="btn-interrupt" class="send-main danger hidden" title="中断当前轮">中断</button>
             <button type="submit" id="send" class="send-main">发送</button>
           </div>
@@ -527,8 +532,6 @@ function renderConn(s: UiState) {
 }
 
 let bgExpanded = false;
-let backgroundMode = false;   // 发送按钮的「后台」切换
-
 const REASONING_LABEL: Record<string, string> = { minimal: '极低', low: '低', medium: '中', high: '高' };
 const PERMISSION_LABEL: Record<string, string> = {
   'read-only': '只读', default: '默认权限', auto: '自动授权', full: '完全访问',
@@ -646,8 +649,6 @@ function renderComposer(s: UiState) {
   $('btn-interrupt').classList.toggle('hidden', !busy);
   $('btn-steer').classList.toggle('hidden', !busy || !s.activeTurnId);
   $('btn-edit').classList.toggle('hidden', !busy || !s.activeTurnId);
-  $('btn-bg').classList.toggle('active', backgroundMode);
-  ($('btn-bg') as HTMLButtonElement).textContent = backgroundMode ? '后台 ✓' : '后台';
 
   // worktree 分支
   $('chip-branch-text').textContent = s.activeThread?.branch || '—';
@@ -1101,8 +1102,7 @@ $('composer').addEventListener('submit', ev => {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
-  void client.sendTurn(text, undefined, backgroundMode);
-  backgroundMode = false;
+  void client.sendTurn(text);
   renderComposer(client.state);
 });
 
@@ -1124,8 +1124,6 @@ $('btn-edit').onclick = () => {
 $('btn-interrupt').onclick = () => {
   if (client.state.activeTurnId) void client.cancelTurn(client.state.activeTurnId);
 };
-$('btn-bg').onclick = () => { backgroundMode = !backgroundMode; renderComposer(client.state); };
-
 // 会话框下方工具条：模型 / 推理强度 / 权限走自定义下拉；点上下文打开用量弹层
 $('ctx-meter').onclick = ev => {
   ev.stopPropagation();
@@ -1151,6 +1149,43 @@ $('input').addEventListener('keydown', ev => {
 
 // 添加工作区
 const wsAddForm = $('ws-add-form') as HTMLFormElement;
+let newChatOpen = false;
+function renderNewChatPop() {
+  const pop = $('newchat-pop');
+  pop.classList.toggle('hidden', !newChatOpen);
+  ($('new-chat') as HTMLButtonElement).setAttribute('aria-expanded', String(newChatOpen));
+  if (!newChatOpen) return;
+  const wsSorted = [...client.state.workspaces]
+    .map((w, i) => ({ w, i }))
+    .sort((a, b) => Number(!!b.w.pinned) - Number(!!a.w.pinned) || a.i - b.i)
+    .map(x => x.w);
+  pop.innerHTML = `<div class="newchat-pop-title">选择工作区</div>` + (wsSorted.length
+    ? wsSorted.map(w => `
+      <button class="newchat-ws ${w.id === client.state.activeWorkspaceId ? 'current' : ''}" data-ws="${esc(w.id)}" role="menuitem">
+        <span class="nc-ico">▣</span>
+        <span class="nc-text"><b>${esc(w.label)}</b><small>${esc(w.path)}</small></span>
+        ${w.id === client.state.activeWorkspaceId ? '<span class="nc-tag">当前</span>' : ''}
+      </button>`).join('')
+    : '<div class="empty">暂无工作区，请先添加</div>');
+  pop.querySelectorAll<HTMLButtonElement>('.newchat-ws').forEach(btn => {
+    btn.onclick = ev => {
+      ev.stopPropagation();
+      const wsId = btn.dataset.ws!;
+      newChatOpen = false;
+      renderNewChatPop();
+      void client.createThread(wsId)
+        .then(() => toast(`已在 ${btn.querySelector('b')?.textContent ?? '工作区'} 新建对话`))
+        .catch(e => toast('新建对话失败：' + String(e)));
+    };
+  });
+}
+
+$('new-chat').onclick = ev => {
+  ev.stopPropagation();
+  newChatOpen = !newChatOpen;
+  renderNewChatPop();
+};
+
 $('ws-add-btn').onclick = () => {
   wsAddForm.classList.toggle('hidden');
   if (!wsAddForm.classList.contains('hidden')) {
@@ -1184,6 +1219,7 @@ const toggleMenu = (show?: boolean) => menu.classList.toggle('hidden', show === 
 $('btn-open').onclick = ev => { ev.stopPropagation(); toggleMenu(); };
 document.addEventListener('click', ev => {
   const t = ev.target as HTMLElement;
+  if (!t.closest('#new-chat, #newchat-pop') && newChatOpen) { newChatOpen = false; renderNewChatPop(); }
   if (!t.closest('#menu, #btn-open')) toggleMenu(false);
   // 窄屏抽屉：点侧栏外部收起
   if (document.querySelector('.layout.show-left') && !t.closest('.sidebar, #btn-side')) {
@@ -1203,6 +1239,7 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('keydown', ev => {
   if (ev.key !== 'Escape') return;
+  if (newChatOpen) { newChatOpen = false; renderNewChatPop(); }
   if (openDropdown || ctxPopOpen) {
     openDropdown = null;
     ctxPopOpen = false;
@@ -1227,11 +1264,6 @@ menu.querySelectorAll<HTMLButtonElement>('[data-act]').forEach(btn => {
     toggleMenu(false);
     if (act === 'browser') toast('接入 daemon 后：在系统浏览器打开项目预览');
     else if (act === 'changes') { toast('已定位到变更文件'); $('filetree').querySelector('.mark')?.scrollIntoView({ block: 'center' }); }
-    else if (act === 'new') {
-      void client.createThread()
-        .then(() => toast('已新建会话'))
-        .catch(e => toast('新建会话失败：' + String(e)));
-    }
     else if (act === 'artifact') toast(`打开产物：${btn.textContent?.trim()}`);
   };
 });
