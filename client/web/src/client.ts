@@ -235,17 +235,22 @@ export class HarnessClient {
         this.note(String(params.line ?? ''));
         break;
       case 'item/started':
-        if (this.isOtherThread(params)) break;
-        this.upsertItem({ id: String(params.item_id), cursor: this.state.lastCursor + 1,
-          thread_id: String(params.thread_id ?? ''), type: String(params.item_type ?? 'assistant_message') as Item['type'],
-          status: 'in_progress', payload: {} });
+        // 不在这里插入空 item：流式开始时先建空框再填字，视觉上很奇怪。
+        // 等第一个 item/delta（或 item/completed）到达时再创建，文本直接原样出现。
         break;
       case 'item/delta': {
         if (this.isOtherThread(params)) break;
-        const item = this.state.items.find(i => i.id === String(params.item_id));
+        const itemId = String(params.item_id ?? '');
+        const item = this.state.items.find(i => i.id === itemId);
+        const delta = String(params.delta ?? '');
         if (item) {
-          const text = String((item.payload?.text as string) ?? '') + String(params.delta ?? '');
+          const text = String((item.payload?.text as string) ?? '') + delta;
           this.upsertItem({ ...item, payload: { ...item.payload, text } });
+        } else {
+          // 首个 delta 直接建 item，payload 就带文本，不出现空框。
+          this.upsertItem({ id: itemId, cursor: this.state.lastCursor + 1,
+            thread_id: String(params.thread_id ?? ''), type: 'assistant_message',
+            status: 'in_progress', payload: { text: delta } });
         }
         break;
       }

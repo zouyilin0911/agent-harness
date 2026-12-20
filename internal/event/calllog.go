@@ -20,16 +20,18 @@ import (
 // 发了几条消息、估算多少 token、实际 prompt/completion 多少、调了哪个工具、
 // 输出被裁剪了没有。两类文件职责不同，所以分开写。
 type CallLogSink struct {
-	mu     sync.Mutex
-	path   string
-	file   *os.File
-	closed bool
+	mu       sync.Mutex
+	path     string
+	file     *os.File
+	closed   bool
+	threadID string // daemon 侧会话 id；CLI 为空。写入每条 record 供审计按对话分组。
 }
 
 // callLogRecord 是调用日志的一行。
 type callLogRecord struct {
 	Time            time.Time     `json:"time"`
 	RunID           string        `json:"run_id"`
+	ThreadID        string        `json:"thread_id,omitempty"`
 	AgentID         string        `json:"agent_id"`
 	Kind            string        `json:"kind"`
 	Step            int           `json:"step,omitempty"`
@@ -62,6 +64,12 @@ type callLogRecord struct {
 
 // NewCallLogSink 打开（必要时创建）调用日志文件。
 func NewCallLogSink(path string) (*CallLogSink, error) {
+	return NewCallLogSinkWithThread(path, "")
+}
+
+// NewCallLogSinkWithThread 与 NewCallLogSink 相同，但给每条记录带上 thread_id。
+// daemon 侧每个 turn 一个 sink，知道当前 thread；CLI 无 thread 概念，用 NewCallLogSink。
+func NewCallLogSinkWithThread(path, threadID string) (*CallLogSink, error) {
 	if path == "" {
 		return nil, errors.New("event: call log path must not be empty")
 	}
@@ -74,7 +82,7 @@ func NewCallLogSink(path string) (*CallLogSink, error) {
 	if err != nil {
 		return nil, fmt.Errorf("event: open call log failed: %w", err)
 	}
-	return &CallLogSink{path: path, file: f}, nil
+	return &CallLogSink{path: path, file: f, threadID: threadID}, nil
 }
 
 // Path 返回落盘路径。
@@ -122,6 +130,7 @@ func (s *CallLogSink) Emit(ev schema.Event) error {
 	record := callLogRecord{
 		Time:            ev.Time,
 		RunID:           ev.RunID,
+		ThreadID:        s.threadID,
 		AgentID:         ev.AgentID,
 		Kind:            string(ev.Kind),
 		Step:            data.Step,

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/zouyilin0911/agent-harness/internal/schema"
@@ -161,5 +162,42 @@ func TestSessionStoreFinishToolBecomesAssistantText(t *testing.T) {
 	s2.EmitItem(th2.ID, "tu_both", schema.Event{Kind: schema.KindToolResult, Data: finishData}, notify2)
 	if len(deltas2) != 1 || deltas2[0] != "已有文本" {
 		t.Fatalf("deltas with prior text = %v, want [已有文本] (no duplicate)", deltas2)
+	}
+}
+
+func TestSessionStoreStreamingDeltaNoDuplicate(t *testing.T) {
+	s := NewSessionStore()
+	th, _ := s.CreateThread("", "m", "medium", "default", nil)
+	var deltas []string
+	notify := func(method string, params any) {
+		if method == "item/delta" {
+			deltas = append(deltas, params.(map[string]any)["delta"].(string))
+		}
+	}
+	// 流式：3 个 delta + 完整 response（content 相同）→ 不应重复追加整段。
+	for _, d := range []string{"你", "好", "！"} {
+		data, _ := json.Marshal(map[string]any{"delta": d})
+		s.EmitItem(th.ID, "tu_stream", schema.Event{Kind: schema.KindLLMDelta, Data: data}, notify)
+	}
+	full, _ := json.Marshal(map[string]any{"assistant": schema.Message{Role: schema.RoleAssistant, Content: "你好！"}})
+	s.EmitItem(th.ID, "tu_stream", schema.Event{Kind: schema.KindLLMResponse, Data: full}, notify)
+	if got := strings.Join(deltas, ""); got != "你好！" {
+		t.Fatalf("streamed text = %q, want 你好！ (no duplicate)", got)
+	}
+	// 非流式：整段 content 应照常追加（多步累积）。
+	s2 := NewSessionStore()
+	th2, _ := s2.CreateThread("", "m", "medium", "default", nil)
+	var deltas2 []string
+	notify2 := func(method string, params any) {
+		if method == "item/delta" {
+			deltas2 = append(deltas2, params.(map[string]any)["delta"].(string))
+		}
+	}
+	for _, d := range []string{"第一", "第二"} {
+		data, _ := json.Marshal(map[string]any{"assistant": schema.Message{Role: schema.RoleAssistant, Content: d}})
+		s2.EmitItem(th2.ID, "tu_sync", schema.Event{Kind: schema.KindLLMResponse, Data: data}, notify2)
+	}
+	if got := strings.Join(deltas2, ""); got != "第一第二" {
+		t.Fatalf("sync text = %q, want 第一第二", got)
 	}
 }

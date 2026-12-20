@@ -199,6 +199,8 @@ export interface AuditEntry {
   decided_by?: string;
   grant?: string;
   reason?: string;
+  run_id?: string;
+  thread_id?: string;
   duration_ms?: number;
   is_error?: boolean;
 }

@@ -137,8 +137,11 @@ const (
 	KindRunError    EventKind = "run.error"
 	KindLLMRequest  EventKind = "llm.request"
 	KindLLMResponse EventKind = "llm.response"
-	KindToolCall    EventKind = "tool.call"
-	KindToolResult  EventKind = "tool.result"
+	// KindLLMDelta 是 provider 流式输出的单个文本分片（token 级 SSE）。
+	// 与 KindLLMResponse（整步汇总）并存：delta 用于前端逐字显示，response 用于审计/统计。
+	KindLLMDelta   EventKind = "llm.delta"
+	KindToolCall   EventKind = "tool.call"
+	KindToolResult EventKind = "tool.result"
 
 	// KindMemoryCompacted 表示历史被压缩（窗口切分 + 摘要），用于观测压缩前后的 token。
 	KindMemoryCompacted EventKind = "memory.compacted"

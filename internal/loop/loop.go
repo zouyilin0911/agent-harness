@@ -341,13 +341,27 @@ func (e *Engine) Run(ctx context.Context, task string) (*Result, error) {
 			"temperature":      e.temperature,
 		})
 
-		resp, err := e.provider.Chat(ctx, llm.Request{
+		llmReq := llm.Request{
 			Messages:    messages,
 			Tools:       specs,
 			ServerTools: e.serverTools,
 			Temperature: e.temperature,
 			MaxTokens:   e.requestMaxTokens,
-		})
+		}
+		var resp *llm.Response
+		// 流式优先：provider 实现 StreamingProvider 时逐片 emit delta 供前端实时显示；
+		// 失败（网关不支持/网络抖动）则降级同步 Chat，不放弃整个 turn（失败封顶）。
+		if sp, ok := e.provider.(llm.StreamingProvider); ok {
+			resp, err = sp.ChatStream(ctx, llmReq, func(delta string) {
+				e.emit(schema.KindLLMDelta, map[string]any{"step": step, "delta": delta})
+			})
+			if err != nil && ctx.Err() == nil {
+				logx.Warnf(e.logCtxOrBackground(), "stream failed, falling back to sync chat: %v", err)
+				resp, err = e.provider.Chat(ctx, llmReq)
+			}
+		} else {
+			resp, err = e.provider.Chat(ctx, llmReq)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return e.fail(result, "canceled", fmt.Errorf("canceled: %w", ctx.Err()))

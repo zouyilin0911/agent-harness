@@ -121,7 +121,7 @@ func (r *RealRunner) Run(ctx context.Context, req RunRequest, emit EmitFunc) (Ru
 	bus.AddSink(bridge)
 
 	// M4 后半：挂 calls.jsonl 事实源 sink（数据页 usage/monitor/audit 依赖）。
-	if err := addCallLogSink(bus, r.dataDir); err != nil {
+	if err := addCallLogSink(bus, r.dataDir, req.ThreadID); err != nil {
 		return RunResult{}, err
 	}
 	// 每轮 messages.jsonl（与 CLI 同约定），替代旧的进程内 MemStore。

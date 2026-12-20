@@ -25,6 +25,7 @@ import (
 type Call struct {
 	Time            time.Time     `json:"time"`
 	RunID           string        `json:"run_id"`
+	ThreadID        string        `json:"thread_id,omitempty"`
 	AgentID         string        `json:"agent_id"`
 	Kind            string        `json:"kind"`
 	Step            int           `json:"step,omitempty"`

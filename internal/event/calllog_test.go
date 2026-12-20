@@ -46,3 +46,23 @@ func TestCallLogWritesApprovalDecision(t *testing.T) {
 		}
 	}
 }
+
+func TestCallLogSinkWithThreadWritesThreadID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "calls.jsonl")
+	sink, err := NewCallLogSinkWithThread(path, "th_group_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	payload := []byte(`{"tool":"delete","allow":true,"decided_by":"human"}`)
+	if err := sink.Emit(schema.Event{
+		RunID: "tu_1", AgentID: "main", Kind: schema.KindApprovalDecision,
+		Time: time.Now(), Data: payload,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), `"thread_id":"th_group_test"`) {
+		t.Fatalf("thread_id not written: %s", data)
+	}
+}

@@ -366,7 +366,7 @@ function renderTimeline(s: UiState) {
         <span class="item-type">${esc(i.type.replace('_', ' '))}</span>
         <span class="cursor">#${i.cursor}</span>
       </div>
-      <div class="item-body ${i.status === 'in_progress' ? 'streaming' : ''}">${esc(itemText(i))}${i.status === 'in_progress' ? '<span class="caret">▋</span>' : ''}</div>
+      <div class="item-body">${esc(itemText(i))}${i.status === 'in_progress' ? '<span class="running-badge">运行中</span>' : ''}</div>
     </div>`).join('') + approvalHtml;
   wireApprovalButtons(box);
   if (nearBottom || grew || box.scrollHeight <= box.clientHeight + 1) box.scrollTop = box.scrollHeight;
@@ -822,26 +822,40 @@ async function renderAudit() {
     const fresh = box.querySelector('.loading');
     if (!fresh) return;
     const kindLabel: Record<string,string> = { 'approval.decision':'审批', 'tool.call':'工具', 'scope.grant':'授权', 'run.error':'错误' };
-    fresh.outerHTML = `<div class="panel"><div class="panel-title">最近 ${entries.length} 条 · 事实源 calls.jsonl</div>
-      <div class="audit-list">${entries.map(e => {
-        const time = new Date(e.at).toLocaleString('zh-CN', { hour12: false });
-        return `<div class="audit-row ${esc(e.kind)}">
-          <div class="audit-time">${esc(time)}</div>
-          <div class="audit-kind k-${esc(e.kind.replace('.','-'))}">${kindLabel[e.kind] ?? e.kind}</div>
-          <div class="audit-main">
-            <div class="audit-summary">${esc(e.tool ?? '')} ${esc((e.targets ?? []).join(', '))}${e.reason ? ' · ' + esc(e.reason) : ''}</div>
-            <div class="audit-meta">
-              ${e.category ? `<span class="tag">${esc(e.category)}</span>` : ''}
-              ${e.level ? `<span class="tag level-${esc(e.level)}">${esc(e.level)}</span>` : ''}
-              ${e.scope ? `<span class="tag">${esc(e.scope)}</span>` : ''}
-              ${e.allow !== undefined ? `<span class="tag ${e.allow ? 'ok' : 'no'}">${e.allow ? 'allow' : 'deny'}</span>` : ''}
-              ${e.decided_by ? `<span>by ${esc(e.decided_by)}</span>` : ''}
-              ${e.grant ? `<span class="tag">${esc(e.grant)}</span>` : ''}
-              ${e.duration_ms !== undefined ? `<span>${e.duration_ms} ms</span>` : ''}
-            </div>
+    // 按对话分组：有 thread_id 的按 thread 聚合，无 thread_id 的（CLI 历史）归到一组。
+    const groups = new Map<string, typeof entries>();
+    for (const e of entries) {
+      const key = e.thread_id || '';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(e);
+    }
+    const rowHtml = (e: typeof entries[number]) => {
+      const time = new Date(e.at).toLocaleString('zh-CN', { hour12: false });
+      return `<div class="audit-row ${esc(e.kind)}">
+        <div class="audit-time">${esc(time)}</div>
+        <div class="audit-kind k-${esc(e.kind.replace('.','-'))}">${kindLabel[e.kind] ?? e.kind}</div>
+        <div class="audit-main">
+          <div class="audit-summary">${esc(e.tool ?? '')} ${esc((e.targets ?? []).join(', '))}${e.reason ? ' · ' + esc(e.reason) : ''}</div>
+          <div class="audit-meta">
+            ${e.category ? `<span class="tag">${esc(e.category)}</span>` : ''}
+            ${e.level ? `<span class="tag level-${esc(e.level)}">${esc(e.level)}</span>` : ''}
+            ${e.scope ? `<span class="tag">${esc(e.scope)}</span>` : ''}
+            ${e.allow !== undefined ? `<span class="tag ${e.allow ? 'ok' : 'no'}">${e.allow ? 'allow' : 'deny'}</span>` : ''}
+            ${e.decided_by ? `<span>by ${esc(e.decided_by)}</span>` : ''}
+            ${e.grant ? `<span class="tag">${esc(e.grant)}</span>` : ''}
+            ${e.duration_ms !== undefined ? `<span>${e.duration_ms} ms</span>` : ''}
           </div>
+        </div>
+      </div>`;
+    };
+    fresh.outerHTML = `<div class="panel"><div class="panel-title">最近 ${entries.length} 条 · 按对话分组 · 事实源 calls.jsonl</div>
+      ${[...groups.entries()].map(([tid, items]) => {
+        const label = tid ? `对话 ${esc(tid.slice(0, 12))}` : '其他 / CLI 历史';
+        return `<div class="audit-group">
+          <div class="audit-group-head"><span>${label}</span><span class="audit-group-count">${items.length} 条</span></div>
+          <div class="audit-list">${items.map(rowHtml).join('')}</div>
         </div>`;
-      }).join('')}</div>
+      }).join('')}
     </div>`;
   } catch (e) { const l = box.querySelector('.loading'); if (l) l.textContent = '加载失败：' + String(e); }
 }

@@ -1,8 +1,26 @@
 # TODO / 待办清单
 
-> 最后更新 2026-11-30。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项（另有「P1 缓存治理」一节
+> 最后更新 2026-12-20。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项（另有「P1 缓存治理」一节
 > 记录缓存命中率的剩余步骤），P2 是代码审查 backlog。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成。
+
+## P0（网页端体验反馈，2026-12-20）
+
+- [x] **流式输出支持（2026-12-20）**：token 级 SSE 全链路打通——`llm.StreamingProvider`
+  可选接口 + `OpenAI.ChatStream`（SSE 分片解析、tool_calls 分片拼接、usage 归一）→ loop
+  检测接口逐片 emit `KindLLMDelta` → daemon 转 `item/delta` → 前端累积显示。网关不支持时
+  自动降级同步 `Chat`。实测真模型 85 个 delta 分片在 0.53s–0.96s 陆续到达，文本完整。
+  单测 `TestOpenAIChatStream`（SSE 解析 + 非 SSE 拒绝）、`TestSessionStoreStreamingDeltaNoDuplicate`。
+- [x] **发送消息后消息内原样展示（2026-12-20）**：用户消息链路本就原样（daemon 直接存
+  `{"text": input}`，WS 实测多行/制表符/HTML 标签/引号/反斜杠/emoji 一字不差；前端 `esc()`
+  + `white-space:pre-wrap` 原样显示且防 XSS）。回归测试 `TestM5UserMessagePreservedVerbatim`。
+  **附带修复**：流式开始时先渲染空虚线框再填字很奇怪——改为首个 delta 才建 item（文本直接
+  出现），in_progress 从虚线框+光标块改为文本末尾小「运行中」标。
+- [x] **审计消息根据对话分组（2026-12-20）**：`CallLogSink` 加 `threadID`（daemon 侧
+  `NewCallLogSinkWithThread(path, threadID)` 写进每条 calls.jsonl 记录）→ `insight.Call/AuditEntry`
+  加 `ThreadID` 并透传 → 前端 `AuditEntry` 加 `thread_id`，审计页按对话分组（无 thread 的 CLI
+  历史归"其他"组）。单测 `TestCallLogSinkWithThreadWritesThreadID`；WS 实测 audit.list 条目
+  带 `thread_id`，按对话聚合正确。
 
 ## 本轮完成（2026-11-30）
 

@@ -236,6 +236,11 @@ type openAIToolFunction struct {
 }
 
 func (p *OpenAI) encodeRequest(req Request) ([]byte, error) {
+	return p.encodeRequestWithStream(req, false)
+}
+
+// encodeRequestWithStream 与 encodeRequest 相同，但能设置 stream 标志（流式输出用）。
+func (p *OpenAI) encodeRequestWithStream(req Request, stream bool) ([]byte, error) {
 	messages := make([]openAIMessage, 0, len(req.Messages))
 	for _, msg := range req.Messages {
 		wire := openAIMessage{
@@ -297,7 +302,7 @@ func (p *OpenAI) encodeRequest(req Request) ([]byte, error) {
 		Tools:       tools,
 		Temperature: req.Temperature,
 		MaxTokens:   req.MaxTokens,
-		Stream:      false,
+		Stream:      stream,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("llm: encode request failed: %w", err)
@@ -305,29 +310,32 @@ func (p *OpenAI) encodeRequest(req Request) ([]byte, error) {
 	return body, nil
 }
 
+// openAIUsage 是各家 usage 字段的超集，同步响应与 SSE chunk 共用。
+type openAIUsage struct {
+	PromptTokens     int                   `json:"prompt_tokens"`
+	CompletionTokens int                   `json:"completion_tokens"`
+	TotalTokens      int                   `json:"total_tokens"`
+	ServerToolUse    *schema.ServerToolUse `json:"server_tool_use,omitempty"`
+
+	// OpenAI 把缓存命中数藏在 prompt_tokens_details.cached_tokens 里。
+	PromptTokensDetails *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details,omitempty"`
+
+	// DeepSeek 在 usage 顶层直接给命中/未命中两个字段，两者之和等于 prompt_tokens。
+	PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens,omitempty"`
+	PromptCacheMissTokens int `json:"prompt_cache_miss_tokens,omitempty"`
+
+	// Anthropic 口径（input_tokens 不含缓存部分），留着兼容不认识的兼容端点。
+	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
+}
+
 type openAIResponse struct {
 	Choices []struct {
 		Message openAIMessage `json:"message"`
 	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int                   `json:"prompt_tokens"`
-		CompletionTokens int                   `json:"completion_tokens"`
-		TotalTokens      int                   `json:"total_tokens"`
-		ServerToolUse    *schema.ServerToolUse `json:"server_tool_use,omitempty"`
-
-		// OpenAI 把缓存命中数藏在 prompt_tokens_details.cached_tokens 里。
-		PromptTokensDetails *struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"prompt_tokens_details,omitempty"`
-
-		// DeepSeek 在 usage 顶层直接给命中/未命中两个字段，两者之和等于 prompt_tokens。
-		PromptCacheHitTokens  int `json:"prompt_cache_hit_tokens,omitempty"`
-		PromptCacheMissTokens int `json:"prompt_cache_miss_tokens,omitempty"`
-
-		// Anthropic 口径（input_tokens 不含缓存部分），留着兼容不认识的兼容端点。
-		CacheReadInputTokens     int `json:"cache_read_input_tokens,omitempty"`
-		CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
-	} `json:"usage"`
+	Usage openAIUsage `json:"usage"`
 }
 
 // cachedTokensFromResponse 把各家字段归一成「命中 token 数」。

@@ -51,3 +51,13 @@ type Provider interface {
 	// Chat 同步生成一轮助手回复；实现必须尊重 ctx 取消。
 	Chat(ctx context.Context, req Request) (*Response, error)
 }
+
+// StreamingProvider 是可选接口：支持 token 级流式输出的 provider 额外实现它。
+// 不实现的 provider 自动走同步 Chat（loop 侧类型断言降级）。
+//
+// onDelta 每收到一个文本分片回调一次；返回时必须给出与 Chat 等价的完整 Response
+// （含 tool_calls / usage），这样 loop 的统计、工具执行、审计逻辑完全不变。
+// 实现必须尊重 ctx 取消，且在 SSE 不可用时返回 error 让调用方降级同步。
+type StreamingProvider interface {
+	ChatStream(ctx context.Context, req Request, onDelta func(string)) (*Response, error)
+}

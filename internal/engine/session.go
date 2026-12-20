@@ -58,16 +58,20 @@ type SessionStore struct {
 	items   map[string][]Item // threadID → 按 cursor 升序
 	cursors map[string]int64  // threadID → 当前最大 cursor
 	turns   map[string]string // client_message_id → turnID（幂等）
-	seq     uint64
+	// streamedTurns: 收到过 KindLLMDelta 的 turnID。用于流式场景下跳过 KindLLMResponse
+	// 的整段 content 追加，避免"逐字显示后又整体重复一遍"。
+	streamedTurns map[string]bool
+	seq           uint64
 }
 
 // NewSessionStore 创建空会话仓库。
 func NewSessionStore() *SessionStore {
 	return &SessionStore{
-		threads: make(map[string]*Thread),
-		items:   make(map[string][]Item),
-		cursors: make(map[string]int64),
-		turns:   make(map[string]string),
+		threads:       make(map[string]*Thread),
+		items:         make(map[string][]Item),
+		cursors:       make(map[string]int64),
+		turns:         make(map[string]string),
+		streamedTurns: make(map[string]bool),
 	}
 }
 
@@ -243,12 +247,31 @@ func (s *SessionStore) ItemsAfter(threadID string, after int64, limit int) []Ite
 func (s *SessionStore) EmitItem(threadID, turnID string, ev schema.Event, notify func(method string, params any)) {
 	switch ev.Kind {
 	case schema.KindRunStarted:
-		item := s.AppendItem(threadID, turnID, "assistant_message", "in_progress", map[string]any{"text": ""})
+		// 不再预先创建空 assistant item：第一个 delta 到达时才建（appendAssistantDelta），
+		// 避免前端先渲染一个空框再填字。item/started 通知保留，供需要显示"已开始"的客户端。
 		notify("item/started", map[string]any{
-			"thread_id": threadID, "turn_id": turnID, "item_id": item.ID, "item_type": item.Type,
+			"thread_id": threadID, "turn_id": turnID, "item_type": "assistant_message",
 		})
+	case schema.KindLLMDelta:
+		// 真正的 token 级流式分片：逐片累积到 assistant item 并推前端。
+		var data struct {
+			Delta string `json:"delta"`
+		}
+		if json.Unmarshal(ev.Data, &data) == nil && data.Delta != "" {
+			s.mu.Lock()
+			s.streamedTurns[turnID] = true
+			s.mu.Unlock()
+			s.appendAssistantDelta(threadID, turnID, data.Delta, notify, false)
+		}
 	case schema.KindLLMResponse:
-		// 兼容 FakeRunner 的 delta 字段与真实 loop 的 assistant.content。
+		// 非流式：兼容 FakeRunner 的 delta 字段与真实 loop 的 assistant.content（多步累积）。
+		// 流式：delta 已逐片推过，跳过整段 content，避免重复。
+		s.mu.RLock()
+		streamed := s.streamedTurns[turnID]
+		s.mu.RUnlock()
+		if streamed {
+			return
+		}
 		delta := extractAssistantDelta(ev)
 		if delta != "" {
 			s.appendAssistantDelta(threadID, turnID, delta, notify, false)
@@ -315,6 +338,7 @@ func (s *SessionStore) nextCursorLocked(threadID string) int64 {
 // CompleteTurnItems 把某 turn 所有 in_progress item 置为 completed 并推 item/completed。
 func (s *SessionStore) CompleteTurnItems(threadID, turnID string, notify func(method string, params any)) {
 	s.mu.Lock()
+	delete(s.streamedTurns, turnID)
 	var finished []Item
 	for i := range s.items[threadID] {
 		it := &s.items[threadID][i]

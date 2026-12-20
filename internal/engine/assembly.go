@@ -194,8 +194,9 @@ func logWarn(ctx context.Context, format string, args ...any) {
 }
 
 // addCallLogSink 给 bus 挂上 calls.jsonl 事实源 sink（数据页依赖）。
-func addCallLogSink(bus *event.Bus, dataDir string) error {
-	sink, err := event.NewCallLogSink(filepath.Join(dataDir, "logs", "calls.jsonl"))
+// threadID 写入每条记录，供审计页按对话分组；CLI 调用时传空串。
+func addCallLogSink(bus *event.Bus, dataDir, threadID string) error {
+	sink, err := event.NewCallLogSinkWithThread(filepath.Join(dataDir, "logs", "calls.jsonl"), threadID)
 	if err != nil {
 		return fmt.Errorf("engine: call log sink: %w", err)
 	}

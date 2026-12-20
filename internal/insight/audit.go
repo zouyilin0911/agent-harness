@@ -21,6 +21,7 @@ type AuditEntry struct {
 	DecidedBy string    `json:"decided_by,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
 	RunID     string    `json:"run_id,omitempty"`
+	ThreadID  string    `json:"thread_id,omitempty"`
 }
 
 // AuditList 从调用日志投影审计时间线。
@@ -52,17 +53,17 @@ func toAudit(c Call) (AuditEntry, bool) {
 			At: c.Time, Kind: c.Kind, Tool: c.Tool, Category: c.Category,
 			Level: c.Level, Scope: c.Scope, Targets: c.Targets,
 			Allow: c.Allow, Grant: c.Grant, DecidedBy: c.DecidedBy,
-			Reason: c.Reason, RunID: c.RunID,
+			Reason: c.Reason, RunID: c.RunID, ThreadID: c.ThreadID,
 		}
 		return e, true
 	case "tool.call":
 		e := AuditEntry{
 			At: c.Time, Kind: c.Kind, Tool: c.Tool, Category: c.Category,
-			Targets: c.Targets, RunID: c.RunID,
+			Targets: c.Targets, RunID: c.RunID, ThreadID: c.ThreadID,
 		}
 		return e, true
 	case "run.error":
-		e := AuditEntry{At: c.Time, Kind: c.Kind, Reason: c.Reason, RunID: c.RunID}
+		e := AuditEntry{At: c.Time, Kind: c.Kind, Reason: c.Reason, RunID: c.RunID, ThreadID: c.ThreadID}
 		return e, true
 	default:
 		return AuditEntry{}, false

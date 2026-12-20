@@ -276,3 +276,14 @@ daemon 的生死由客户端租约决定，不设开机常驻。
 - **配置视图修复**：`insight.ConfigSnapshot` 原用 `ResolveAPIKey()`（只读进程环境）导致 daemon 能调用但界面显示"未配置"；改为 env 文件兜底 `ResolveAPIKeyWithFiles(DefaultEnvFiles()...)`，口径与 provider 一致。单模型配置（无 models 数组）时补一个 ModelView，避免前端模型下拉为空。
 - **真实模型答案可见性**：真实模型用 `finish` 工具返回最终答案（summary → tool.result.content），不带 assistant.content，前端时间线助手消息为空。修复：`SessionStore.EmitItem` 加 `KindToolResult` 分支，当 `tool=="finish"` 且非空、本轮无文本时把 content 作为 assistant delta 推给前端（`appendAssistantDelta(..., onlyIfEmpty=true)` 避免重复）。单测 `TestSessionStoreFinishToolBecomesAssistantText`。
 - **验证**：WS 端到端真实调用——config 显示 credential=true/models=1、turn.completed(finish_reason=completed, 3148 tokens)、assistant text="收到"。
+
+### 流式输出 + 审计分组 + 原样展示（2026-12-20）
+
+- **流式输出（token 级 SSE）**：
+  - `internal/llm/llm.go` 加可选接口 `StreamingProvider{ChatStream(ctx,req,onDelta)}`；不实现的 provider 自动降级同步。
+  - `internal/llm/openai_stream.go`：`OpenAI.ChatStream` 用 `stream=true` + SSE 解析，逐片回调 content delta，按 index 拼接 tool_calls 分片（含 finish），usage 从末尾 chunk 归一；非 SSE 响应报错让 loop 降级。`encodeRequestWithStream` 支持 stream 标志。
+  - `internal/schema`：加 `KindLLMDelta`；`internal/loop`：检测 StreamingProvider，逐片 emit delta，失败降级同步 Chat（失败封顶）；`internal/engine/session.go`：`EmitItem` 把 delta 转 `item/delta`，用 `streamedTurns` 标记避免 KindLLMResponse 整段重复。
+  - 实测真模型：85 个 delta 分片在 0.53s–0.96s 陆续到达，文本完整，无降级。
+- **流式空框修复**：首个 delta 到达才建 item（前端 `item/started` 不再插入空 item，`item/delta` 在无 item 时创建），in_progress 从虚线框+光标块改为文本末尾小「运行中」标（`running-badge`）。
+- **审计按对话分组**：`event.CallLogSink` 加 threadID（`NewCallLogSinkWithThread`），`RealRunner` 建 sink 时传 `req.ThreadID`；`insight.Call/AuditEntry` 加 `ThreadID` 透传；前端 `AuditEntry` 加 thread_id，审计页按 thread 分组（无 thread 归"其他/CLI 历史"）。
+- **验证**：全量 build/test/vet 绿；WS 实测 audit.list 条目带 thread_id 且分组正确；真模型流式 85 分片。
