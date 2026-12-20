@@ -51,6 +51,12 @@ npm run dev -- --transport=ws --url=ws://127.0.0.1:19380/ws
   | --- | --- | --- |  
   | 确认 | 待确认卡片**内联在对话流里**（Codex 风格），含动作审批 + 目录外授权 | `server.request/approval` / `server.request/scope` → `approval.resolve` |
 
+### 技能斜杠菜单
+
+- 输入框输入 `/`（行首或空白后）唤起技能菜单，继续输入按**名字或描述**实时筛选；`↑↓` 选择、`Enter`/`Tab` 或鼠标点击插入，`Esc` / 点外部关闭。
+- 选中后把 `/token` 替换为 `/<skill name> `（带尾随空格），光标落在后面继续写说明；`/home/x` 这类路径不会误触发。
+- 数据来自 `skill.list`（`SkillInfo{name,version,status,description,source}`），只含 validated/trusted；**前端只插入名字，技能调用仍由 daemon 按 prompt 规则处理**。老 daemon 没有该方法时静默降级为空列表。
+
 ### 发送区状态化 + 后台任务
 
 - **会话框下方工具条**：左侧 `⎇ worktree 分支`（`thread.branch` / `worktree`）与权限模式（只读 / 默认权限 / 自动授权 / 完全访问，`thread.permission`）；右侧上下文已用长度（环形进度 + `used / limit`，≥75% 变黄、≥90% 变红，数据来自 `thread.context_used_tokens` 与 `turn.started`）、推理强度（只列当前模型支持的档位）、模型选择（来自设置的多模型列表）。权限/推理强度/模型都是**自定义深色下拉菜单**（勾选 + 说明，替代原生 select）。

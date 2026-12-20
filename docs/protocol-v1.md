@@ -64,6 +64,7 @@ S→C  {"jsonrpc":"2.0","method":"item/delta","params":{...}}                // 
 | `thread.pin` | C→S | `thread_id`, `pinned` | `Thread`（置顶会话在工作区内排前） | thread |
 | `thread.archive` | C→S | `thread_id` | — | thread |
 | `workspace.list` | C→S | —（`thread_id` 可选，兼容旧调用） | `Workspace[]`（全部工作区，侧栏分组用） | 并发 |
+| `skill.list` | C→S | — | `SkillInfo[]`（已加载技能，输入框 `/` 唤起用） | 并发 |
 | `workspace.add` | C→S | `path`, `label?`, `writable?` | `Workspace`（新工作区 `primary=false`；同名省略时取路径末段） | global |
 | `workspace.pin` | C→S | `id`, `pinned` | `Workspace`（置顶工作区排最前） | global |
 | `scope/grant.list` | C→S | `thread_id` | `ExternalGrant[]` | 并发 |
@@ -156,6 +157,13 @@ ExternalGrant  {key, path, label, writable, grant, ticket, decided_by, expires_a
 ```
 
 侧栏排序：工作区按 `pinned=true` 优先、其余保持注册顺序；同一工作区内会话同样 `pinned=true` 优先、其余保持创建顺序。
+
+**技能列表（`skill.list`）**：返回已加载技能索引，只含 validated/trusted（与 `internal/skills.Catalog` 一致），draft/deprecated 不下发。输入 `/` 唤起本地筛选菜单，选中后把 `/<name> ` 插入输入框，`turn.start.input` 原样带给 daemon（技能调用仍由服务端按 prompt 规则处理，前端不直接执行技能）。
+
+```jsonc
+SkillInfo {name, version, status, description, source?}
+           status: validated|trusted；source: workspace|user|global（可选，仅用于展示）
+```
 
 ### 5.3 后台任务
 

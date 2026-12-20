@@ -44,6 +44,10 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		return 1
 	}
+	// 只读观测命令（对齐网页端数据页）：需要配置与布局，但不加载 provider / 事件总线。
+	if code, handled := dispatchInsight(o, lay, cfg); handled {
+		return code
+	}
 	if code, handled := dispatchLocal(o, lay); handled {
 		return code
 	}

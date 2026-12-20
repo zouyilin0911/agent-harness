@@ -76,6 +76,16 @@ type options struct {
 	modelOverride  string
 	webSearch      string
 
+	// 只读观测命令（对齐网页端数据页 / 设置页，不启动 LLM）
+	insightUsage      bool
+	insightMonitor    bool
+	insightAudit      bool
+	insightConfigShow bool
+	insightRange      string
+	insightAuditKind  string
+	insightAuditLimit int
+	insightJSON       bool
+
 	// 输出
 	colorMode string
 	verbose   bool
@@ -141,6 +151,16 @@ func parseFlags() options {
 	flag.IntVar(&o.compactTokens, "compact-tokens", 0, "compact history once a request would exceed this many tokens (0 = config/default)")
 	flag.IntVar(&o.toolResultLen, "tool-result-chars", 0, "clip a single tool result before storing it (0 = config/default)")
 	flag.StringVar(&o.webSearch, "web-search", "", "server-side web search: deepseek|off (default from config)")
+	// 只读观测：网页端用量 / 监控 / 审计 / 设置页的 CLI 对等实现。
+	flag.BoolVar(&o.insightUsage, "usage", false, "show token usage summary from calls.jsonl, then exit (like web usage page)")
+	flag.BoolVar(&o.insightMonitor, "monitor", false, "show monitor snapshot from call logs, then exit (like web monitor page)")
+	flag.BoolVar(&o.insightAudit, "audit", false, "show audit timeline from call logs, then exit (like web audit page)")
+	flag.BoolVar(&o.insightConfigShow, "config-show", false, "show redacted config view, then exit (like web settings page; never prints api_key)")
+	flag.StringVar(&o.insightRange, "usage-range", "all", "usage time window for -usage: 24h|7d|all")
+	flag.StringVar(&o.insightAuditKind, "audit-kind", "", "filter -audit by kind: approval.decision|tool.call")
+	flag.IntVar(&o.insightAuditLimit, "audit-limit", 50, "max entries for -audit (0 = unlimited)")
+	flag.BoolVar(&o.insightJSON, "insight-json", false, "output -usage/-monitor/-audit/-config-show as JSON")
+
 	flag.StringVar(&o.colorMode, "color", "auto", "terminal colors: auto|always|never (auto respects TTY and NO_COLOR)")
 	flag.BoolVar(&o.verbose, "verbose", false, "print raw event lines to stderr (debug)")
 	flag.BoolVar(&o.quiet, "quiet", false, "suppress the per-step trace on stderr (tool calls and llm calls)")
@@ -181,11 +201,16 @@ func wantsLocalCommand(o options) bool {
 		o.evalDir != ""
 }
 
+// wantsInsightCommand 报告是否是只读观测命令（不启动 LLM，但需要配置与布局）。
+func wantsInsightCommand(o options) bool {
+	return o.insightUsage || o.insightMonitor || o.insightAudit || o.insightConfigShow
+}
+
 // hasWork 报告是否真的有任务要跑（否则打印用法并退出）。
 func hasWork(o options) bool {
-	return strings.TrimSpace(o.task) != "" || o.interactive || o.dagDemo || wantsLocalCommand(o)
+	return strings.TrimSpace(o.task) != "" || o.interactive || o.dagDemo || wantsLocalCommand(o) || wantsInsightCommand(o)
 }
 
 func printUsageHint() {
-	fmt.Fprintln(os.Stderr, "task is required (or use -interactive / -i; skill management: -skills-install / -skills-list; mcp: -mcp-add / -mcp-list / -mcp-test; eval: -eval DIR)")
+	fmt.Fprintln(os.Stderr, "task is required (or use -interactive / -i; insight: -usage/-monitor/-audit/-config-show; skill: -skills-list; mcp: -mcp-list; eval: -eval DIR)")
 }

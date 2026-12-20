@@ -243,6 +243,28 @@ button, textarea { font: inherit; }
 .check input:disabled { opacity: .5; }
 .note { font-size: 10px; color: var(--muted); margin-top: 8px; }
 
+/* 技能斜杠菜单：贴在输入框上方，向上展开 */
+.composer { position: relative; }
+.skill-menu { position: absolute; bottom: calc(100% + 6px); left: 0; width: 100%;
+  background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.45); padding: 6px; z-index: 12;
+  max-height: 320px; overflow-y: auto; }
+.skill-menu-head { display: flex; justify-content: space-between; align-items: center;
+  font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted);
+  padding: 5px 8px 8px; }
+.skill-menu-head span { text-transform: none; letter-spacing: 0; }
+.skill-item { width: 100%; display: flex; align-items: center; gap: 9px; text-align: left;
+  background: transparent; color: var(--fg2); border: 1px solid transparent;
+  border-radius: 7px; padding: 8px 9px; cursor: pointer; }
+.skill-item:hover, .skill-item.active { background: var(--hover); border-color: var(--line); color: var(--fg); }
+.skill-ico { color: var(--purple, #bc8cff); font-size: 13px; flex: none; }
+.skill-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.skill-text b { font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+.skill-text small { font-size: 10px; color: var(--muted); overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.skill-meta { font-size: 9px; color: var(--muted); flex: none; }
+.skill-empty { padding: 14px 10px; font-size: 11px; color: var(--muted); text-align: center; }
+
 /* 会话框：输入卡片 + 下方工具条（分支/权限/上下文/推理强度/模型） */
 .composer { display: flex; flex-direction: column; gap: 4px; margin: 0 28px 16px;
   padding: 10px 12px 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }

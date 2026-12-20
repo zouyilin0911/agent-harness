@@ -312,6 +312,18 @@
         }
       }
     },
+    "SkillInfo": {
+      "type": "object",
+      "required": ["name", "version", "status", "description"],
+      "description": "A loaded skill exposed by the daemon for the slash-command picker.",
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "status": { "type": "string" },
+        "description": { "type": "string" },
+        "source": { "type": "string", "description": "workspace|user|global (display only)" }
+      }
+    },
     "AuditEntry": {
       "type": "object",
       "required": ["id", "at", "kind"],

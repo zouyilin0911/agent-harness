@@ -33,7 +33,8 @@ func DefaultFakeScript() []Response {
 	return []Response{
 		{
 			Message: schema.Message{
-				Role: schema.RoleAssistant,
+				Role:    schema.RoleAssistant,
+				Content: "我先看看工作区里有什么。\n",
 				ToolCalls: []schema.ToolCall{
 					{Name: "list", Arguments: map[string]any{"path": "."}},
 				},
@@ -42,7 +43,8 @@ func DefaultFakeScript() []Response {
 		},
 		{
 			Message: schema.Message{
-				Role: schema.RoleAssistant,
+				Role:    schema.RoleAssistant,
+				Content: "目录结构拿到了，我写一个示例文件验证写权限。\n",
 				ToolCalls: []schema.ToolCall{
 					{Name: "write", Arguments: map[string]any{"path": "hello.txt", "content": "hello harness\n"}},
 				},
@@ -51,7 +53,8 @@ func DefaultFakeScript() []Response {
 		},
 		{
 			Message: schema.Message{
-				Role: schema.RoleAssistant,
+				Role:    schema.RoleAssistant,
+				Content: "完成：已列出工作区结构并创建 hello.txt。这是离线演示（fake provider），未调用真实模型。\n",
 				ToolCalls: []schema.ToolCall{
 					{Name: "finish", Arguments: map[string]any{"summary": "listed workspace and wrote hello.txt"}},
 				},
@@ -100,4 +103,14 @@ func (p *FakeProvider) Remaining() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.script) - p.cursor
+}
+
+// Reset 把脚本游标归零，使同一 provider 实例可重复跑完整脚本。
+// CLI 每次运行新建 provider 不需要；daemon 常驻复用同一实例，每个 turn 开头必须重置，
+// 否则第二条消息就会 "script exhausted"。
+func (p *FakeProvider) Reset() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cursor = 0
+	p.callSeq = 0
 }

@@ -1,4 +1,4 @@
-import type { ApprovalRequest, AuditEntry, BackgroundTask, ConfigPatch, ConfigView, ContextBreakdown, ExternalGrant, FileEntry, FileDiff, Item, ModelProfile, MonitorSnapshot, PermissionMode, ReasoningEffort, RpcFrame, Thread, ThreadState, UsageSummary, Workspace } from './types';
+import type { ApprovalRequest, AuditEntry, BackgroundTask, ConfigPatch, ConfigView, ContextBreakdown, ExternalGrant, FileEntry, FileDiff, Item, ModelProfile, MonitorSnapshot, PermissionMode, ReasoningEffort, RpcFrame, SkillInfo, Thread, ThreadState, UsageSummary, Workspace } from './types';
 import type { Transport, TransportState } from './transport';
 
 interface Pending {
@@ -14,6 +14,7 @@ export interface UiState {
   items: Item[];
   workspaces: Workspace[];
   activeWorkspaceId: string;
+  skills: SkillInfo[];
   grants: ExternalGrant[];
   fileTree: FileEntry[];
   approvals: ApprovalRequest[];
@@ -51,7 +52,7 @@ export class HarnessClient {
   state: UiState = {
     connected: 'disconnected',
     threads: [], activeThreadId: null, activeThread: null, items: [], workspaces: [], activeWorkspaceId: 'ws_main',
-    grants: [], fileTree: [], approvals: [], pendingTickets: [], backgroundTasks: [], activeTurnId: null,
+    skills: [], grants: [], fileTree: [], approvals: [], pendingTickets: [], backgroundTasks: [], activeTurnId: null,
     threadState: 'idle',
     models: [], modelId: '', reasoning: 'medium', permission: 'default',
     contextUsed: 0, contextLimit: 120000,
@@ -125,6 +126,10 @@ export class HarnessClient {
       const cfg = await this.configGet();
       this.applyConfig(cfg, false);
     } catch { /* daemon 尚未实现 config.get */ }
+    // 技能索引：老 daemon 没有 skill.list 时降级为空列表，输入框 / 菜单不显示
+    try {
+      this.patch({ skills: await this.skillList() });
+    } catch { /* daemon 尚未实现 skill.list */ }
     const threads = await this.call('thread.list', {}) as Thread[];
     this.patch({ threads, activeThreadId: threads[0]?.id ?? null });
     if (threads[0]) await this.selectThread(threads[0].id);
@@ -500,6 +505,9 @@ export class HarnessClient {
   }
   auditList() {
     return this.call('audit.list', { limit: 100 }) as Promise<AuditEntry[]>;
+  }
+  skillList() {
+    return this.call('skill.list', {}) as Promise<SkillInfo[]>;
   }
   configGet() {
     return this.call('config.get', {}) as Promise<ConfigView>;

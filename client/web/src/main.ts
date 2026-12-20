@@ -92,7 +92,8 @@ app.innerHTML = `
         <div id="bgbar-list" class="bg-list hidden"></div>
       </div>
       <form id="composer" class="composer">
-        <textarea id="input" rows="2" aria-label="给 agent 的任务指令" placeholder="给 agent 一个任务…（Enter 发送，Shift+Enter 换行）"></textarea>
+        <div id="skill-menu" class="skill-menu hidden" role="listbox" aria-label="技能列表"></div>
+        <textarea id="input" rows="2" aria-label="给 agent 的任务指令" placeholder="给 agent 一个任务…（输入 / 唤起技能，Enter 发送，Shift+Enter 换行）"></textarea>
         <div class="composer-bar">
           <div class="bar-left">
             <button type="button" class="chip" id="chip-branch" title="当前 worktree 分支">
@@ -1102,8 +1103,19 @@ $('composer').addEventListener('submit', ev => {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
-  void client.sendTurn(text);
-  renderComposer(client.state);
+  closeSkillMenu();
+  // 首次发送（daemon 重启后 thread.list 为空）必须先建 thread，
+  // 否则 turn.start 带 thread_id=null 被拒，且 void 调用会吞掉错误 → 看似"没反应"。
+  void (async () => {
+    try {
+      if (!client.state.activeThreadId) await client.createThread();
+      await client.sendTurn(text);
+    } catch (e) {
+      toast('发送失败：' + String(e));
+      input.value = text; // 失败时把文本还回去，避免丢失
+    }
+    renderComposer(client.state);
+  })();
 });
 
 // 运行中：追加 / 修改 / 中断
@@ -1140,7 +1152,118 @@ $('chip-branch').onclick = () => {
 // 后台任务条：展开/收起（向上平铺），清掉已完成任务
 $('bgbar-toggle').onclick = () => { bgExpanded = !bgExpanded; renderBackground(client.state); };
 
+// ---------------------------------------------------------------------------
+// 技能斜杠菜单：在输入框输入 / 或 /关键词 唤起，方向键选择、Enter/Tab 选中
+// ---------------------------------------------------------------------------
+import type { SkillInfo } from './types';
+let skillOpen = false;
+let skillMatches: SkillInfo[] = [];
+let skillActive = 0;
+
+// 取光标前最后一段 /token：仅当 / 出现在行首或空白之后才视为技能触发
+function skillToken(): { token: string; start: number } | null {
+  const input = $('input') as HTMLTextAreaElement;
+  const caret = input.selectionStart;
+  const before = input.value.slice(0, caret);
+  const m = before.match(/(^|\s)\/([^\s/]*)$/);
+  if (!m) return null;
+  return { token: m[2], start: caret - m[2].length - 1 };
+}
+
+function closeSkillMenu() {
+  skillOpen = false;
+  skillMatches = [];
+  skillActive = 0;
+  $('skill-menu').classList.add('hidden');
+}
+
+function renderSkillMenu() {
+  const menu = $('skill-menu');
+  menu.classList.toggle('hidden', !skillOpen);
+  if (!skillOpen) return;
+  const sig = JSON.stringify([skillMatches.map(s => s.name), skillActive]);
+  if (menu.dataset.sig === sig) return;
+  menu.dataset.sig = sig;
+  if (!skillMatches.length) {
+    menu.innerHTML = '<div class="skill-empty">没有匹配的技能</div>';
+    return;
+  }
+  menu.innerHTML = `<div class="skill-menu-head">技能 <span>↑↓ 选择 · Enter 插入</span></div>` +
+    skillMatches.map((s, i) => `
+      <button type="button" class="skill-item ${i === skillActive ? 'active' : ''}" role="option" aria-selected="${i === skillActive}" data-name="${esc(s.name)}">
+        <span class="skill-ico">✦</span>
+        <span class="skill-text"><b>/${esc(s.name)}</b><small>${esc(s.description)}</small></span>
+        <span class="skill-meta">v${s.version} · ${esc(s.status)}</span>
+      </button>`).join('');
+  menu.querySelectorAll<HTMLButtonElement>('.skill-item').forEach((btn, i) => {
+    btn.onmouseenter = () => {
+      if (skillActive === i) return;
+      skillActive = i;
+      menu.querySelectorAll<HTMLElement>('.skill-item').forEach((el, j) => {
+        el.classList.toggle('active', j === i);
+        el.setAttribute('aria-selected', String(j === i));
+      });
+    };
+    btn.onclick = ev => { ev.stopPropagation(); pickSkill(btn.dataset.name!); };
+  });
+  (menu.querySelector('.skill-item.active') as HTMLElement | null)?.scrollIntoView({ block: 'nearest' });
+}
+
+function updateSkillMenu() {
+  const t = skillToken();
+  if (!t) { closeSkillMenu(); return; }
+  const q = t.token.toLowerCase();
+  skillMatches = client.state.skills.filter(s =>
+    s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q));
+  if (!skillMatches.length) { closeSkillMenu(); return; }
+  skillOpen = true;
+  skillActive = Math.min(skillActive, skillMatches.length - 1);
+  renderSkillMenu();
+}
+
+// 选中：把 /token 替换为 /<skill name> 加一个空格，光标落在后面
+function pickSkill(name: string) {
+  const input = $('input') as HTMLTextAreaElement;
+  const t = skillToken() ?? { token: '', start: input.selectionStart };
+  const prefix = input.value.slice(0, t.start);
+  const suffix = input.value.slice(input.selectionStart);
+  const insert = '/' + name + ' ';
+  input.value = prefix + insert + suffix;
+  const caret = prefix.length + insert.length;
+  input.setSelectionRange(caret, caret);
+  closeSkillMenu();
+  input.focus();
+}
+
+$('input').addEventListener('input', () => { skillActive = 0; updateSkillMenu(); });
+$('input').addEventListener('click', updateSkillMenu);
 $('input').addEventListener('keydown', ev => {
+  if (skillOpen) {
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      skillActive = (skillActive + 1) % skillMatches.length;
+      renderSkillMenu();
+      return;
+    }
+    if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      skillActive = (skillActive - 1 + skillMatches.length) % skillMatches.length;
+      renderSkillMenu();
+      return;
+    }
+    if (ev.key === 'Enter' || ev.key === 'Tab') {
+      if (skillMatches[skillActive]) {
+        ev.preventDefault();
+        pickSkill(skillMatches[skillActive].name);
+        return;
+      }
+    }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closeSkillMenu();
+      return;
+    }
+  }
   if (ev.key === 'Enter' && !ev.shiftKey) {
     ev.preventDefault();
     ($('composer') as HTMLFormElement).requestSubmit();
@@ -1219,6 +1342,7 @@ const toggleMenu = (show?: boolean) => menu.classList.toggle('hidden', show === 
 $('btn-open').onclick = ev => { ev.stopPropagation(); toggleMenu(); };
 document.addEventListener('click', ev => {
   const t = ev.target as HTMLElement;
+  if (!t.closest('#composer') && skillOpen) closeSkillMenu();
   if (!t.closest('#new-chat, #newchat-pop') && newChatOpen) { newChatOpen = false; renderNewChatPop(); }
   if (!t.closest('#menu, #btn-open')) toggleMenu(false);
   // 窄屏抽屉：点侧栏外部收起
@@ -1239,6 +1363,7 @@ document.addEventListener('click', ev => {
 });
 document.addEventListener('keydown', ev => {
   if (ev.key !== 'Escape') return;
+  if (skillOpen) closeSkillMenu();
   if (newChatOpen) { newChatOpen = false; renderNewChatPop(); }
   if (openDropdown || ctxPopOpen) {
     openDropdown = null;

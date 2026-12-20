@@ -17,6 +17,14 @@ export interface Workspace {
   pinned?: boolean;
 }
 
+export interface SkillInfo {
+  name: string;
+  version: number;
+  status: string;
+  description: string;
+  source?: string;
+}
+
 export interface ContextBreakdown {
   system: number;
   tools: number;

@@ -391,6 +391,14 @@ export class MockTransport extends BaseTransport {
         this.reply(f.id, { ...ws });
         break;
       }
+      case 'skill.list':
+        this.reply(f.id, [
+          { name: 'word_count', version: 1, status: 'trusted', description: 'count words, lines and bytes of a UTF-8 text file', source: 'workspace' },
+          { name: 'pdf', version: 1, status: 'validated', description: 'extract text and tables from PDF files', source: 'user' },
+          { name: 'code_review', version: 2, status: 'trusted', description: 'review code changes for correctness and security', source: 'user' },
+          { name: 'web_search', version: 1, status: 'validated', description: 'search the web and summarize sources', source: 'global' },
+        ]);
+        break;
       case 'scope/grant.list':
         this.reply(f.id, []);
         break;
