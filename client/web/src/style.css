@@ -66,7 +66,9 @@ button, textarea { font: inherit; }
 .center { grid-column: 2; position: relative; }
 .rightbar { grid-column: 3; }
 .rightbar { border-left: 1px solid var(--line); padding: 0; display: flex; flex-direction: column; }
-.center { display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+/* min-height:0 关键：作为 grid item 默认 min-height:auto 会被 timeline 内容撑开，
+   把底部 composer 顶出视口（对话一多输入框就"消失"）。约束后 timeline 内部滚动、输入框固定底部。 */
+.center { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
 
 /* 左栏顶部：新建对话主按钮 */
 .side-new { margin-bottom: 16px; }
