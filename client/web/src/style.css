@@ -363,6 +363,16 @@ button, textarea { font: inherit; }
 .send-main:hover { background: #357fd9; }
 .send-main.danger { background: #a83b36; }
 .send-main.danger:hover { background: #c04741; }
+/* 运行中「提交」后的选择弹层：中断 / 追加 */
+.submit-choice { position: absolute; right: 8px; bottom: calc(100% + 6px); width: 252px; z-index: 20;
+  display: flex; flex-direction: column; gap: 4px; padding: 6px;
+  background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.submit-choice button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  width: 100%; text-align: left; padding: 8px 10px; border-radius: 7px; cursor: pointer;
+  background: transparent; border: 0; color: var(--fg); font-size: 12px; }
+.submit-choice button:hover { background: var(--hover); }
+.submit-choice button span { font-size: 10px; color: var(--muted); }
 .hidden { display: none !important; }
 
 /* 后台任务胶囊：悬浮在输入卡片上方，点击向上展开平铺 */

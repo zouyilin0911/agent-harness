@@ -49,6 +49,8 @@ type RealRunner struct {
 
 	mu     sync.Mutex
 	closed bool
+	// steers: 运行中 turnID → 该 turn 的消息存储（turn.steer 追加指令用）。
+	steers map[string]*memory.JSONLStore
 }
 
 // RealConfig 是构造 RealRunner 的输入。
@@ -90,6 +92,7 @@ func NewRealRunner(rc RealConfig) (*RealRunner, error) {
 		cfg: rc.Cfg, provider: rc.Provider,
 		dataDir: rc.DataDir, workDir: rc.WorkDir, model: rc.Model,
 		authFactory: rc.Authorizer, assembly: asm,
+		steers: make(map[string]*memory.JSONLStore),
 	}, nil
 }
 
@@ -129,6 +132,19 @@ func (r *RealRunner) Run(ctx context.Context, req RunRequest, emit EmitFunc) (Ru
 	if err != nil {
 		return RunResult{}, fmt.Errorf("engine: init message store failed: %w", err)
 	}
+	// turn.steer（追加指令）：注册本轮消息存储，运行中可从外部写入一条 user 消息，
+	// loop 下一步 prepareMessages 读到它。turn 结束即注销。
+	r.mu.Lock()
+	if r.steers == nil {
+		r.steers = make(map[string]*memory.JSONLStore)
+	}
+	r.steers[req.TurnID] = store
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.steers, req.TurnID)
+		r.mu.Unlock()
+	}()
 
 	// 2) 沙箱 + 工具集（local 后端，最小可用）。
 	pol := sandbox.DefaultPolicy()
@@ -250,6 +266,18 @@ func (r *RealRunner) Run(ctx context.Context, req RunRequest, emit EmitFunc) (Ru
 		}
 	}
 	return out, runErr
+}
+
+// Steer 向运行中的 turn 追加一条用户指令（protocol turn.steer，不中断当前轮）。
+// 指令写入该 turn 的消息流，loop 下一步 prepareMessages 会读到它。
+func (r *RealRunner) Steer(turnID, instruction string) error {
+	r.mu.Lock()
+	store := r.steers[turnID]
+	r.mu.Unlock()
+	if store == nil {
+		return fmt.Errorf("engine: turn %s is not running", turnID)
+	}
+	return store.Append(context.Background(), schema.Message{Role: schema.RoleUser, Content: instruction})
 }
 
 func (r *RealRunner) Close() error {

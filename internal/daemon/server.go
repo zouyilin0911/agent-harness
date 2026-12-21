@@ -261,6 +261,8 @@ func (s *Server) handleRequest(leaseID string, req *protocol.Request) protocol.R
 		return s.turnStart(req)
 	case protocol.MethodTurnCancel:
 		return s.turnCancel(req)
+	case protocol.MethodTurnSteer:
+		return s.turnSteer(req)
 	case protocol.MethodApprovalResolve:
 		return s.approvalResolve(req)
 

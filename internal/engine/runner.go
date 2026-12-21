@@ -47,6 +47,12 @@ type Runner interface {
 	Close() error
 }
 
+// Steerer 是 Runner 的可选能力：向运行中的 turn 追加用户指令（protocol turn.steer），
+// 不中断当前轮。实现需把 instruction 写进该 turn 的消息流，让 loop 下一步读到。
+type Steerer interface {
+	Steer(turnID, instruction string) error
+}
+
 // FakeRunner 是骨架阶段的占位实现：按固定节奏推事件，用于验证协议链路与生命周期，
 // 不产生真实 LLM 调用。M2 接真实内核后仅在测试中使用。
 type FakeRunner struct {

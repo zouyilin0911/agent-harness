@@ -254,6 +254,41 @@ func (s *Server) turnCancel(req *protocol.Request) protocol.Response {
 	return protocol.NewResult(req.ID, map[string]any{"turn_id": p.TurnID, "cancelled": true})
 }
 
+// turnSteer 向运行中的 turn 追加用户指令（turn.steer）：不中断当前轮，
+// 指令写进该 turn 的消息流（loop 下一步会读到），同时作为 user_message 进时间线。
+func (s *Server) turnSteer(req *protocol.Request) protocol.Response {
+	var p struct {
+		ThreadID    string `json:"thread_id"`
+		TurnID      string `json:"turn_id"`
+		Instruction string `json:"instruction"`
+	}
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		return protocol.NewError(req.ID, protocol.CodeInvalidRequest, "bad turn.steer params", nil)
+	}
+	if strings.TrimSpace(p.Instruction) == "" {
+		return protocol.NewError(req.ID, protocol.CodeInvalidRequest, "empty instruction", nil)
+	}
+	s.mu.Lock()
+	_, running := s.turnCancels[p.TurnID]
+	s.mu.Unlock()
+	if !running {
+		return protocol.NewError(req.ID, protocol.CodeInvalidRequest, "turn not running", nil)
+	}
+	steerer, ok := s.runner.(engine.Steerer)
+	if !ok {
+		return protocol.NewError(req.ID, protocol.CodeInternal, "runner does not support steer", nil)
+	}
+	if err := steerer.Steer(p.TurnID, p.Instruction); err != nil {
+		return protocol.NewError(req.ID, protocol.CodeInternal, err.Error(), nil)
+	}
+	// 时间线上把追加的指令按用户消息展示（刷新后由 event.history 回放）。
+	item := s.store.AppendItem(p.ThreadID, p.TurnID, "user_message", "completed", map[string]any{"text": p.Instruction})
+	s.notifyThread(p.ThreadID, "item/completed", map[string]any{
+		"thread_id": p.ThreadID, "turn_id": p.TurnID, "item": item,
+	})
+	return protocol.NewResult(req.ID, map[string]any{"turn_id": p.TurnID, "steered": true})
+}
+
 func (s *Server) approvalResolve(req *protocol.Request) protocol.Response {
 	var p struct {
 		Ticket   string `json:"ticket"`

@@ -108,11 +108,12 @@ app.innerHTML = `
             </button>
             <div class="chip-sel" id="dd-reasoning"></div>
             <div class="chip-sel model" id="dd-model"></div>
-            <button type="button" id="btn-steer" class="send-alt hidden" title="追加指令到当前轮">追加</button>
-            <button type="button" id="btn-edit" class="send-alt hidden" title="修改当前轮指令">修改</button>
-            <button type="button" id="btn-interrupt" class="send-main danger hidden" title="中断当前轮">中断</button>
             <button type="submit" id="send" class="send-main">发送</button>
           </div>
+        </div>
+        <div id="submit-choice" class="submit-choice hidden" role="menu" aria-label="提交方式">
+          <button type="button" id="choice-interrupt" role="menuitem"><b>中断</b><span>中断当前轮，把这条作为新一轮发送</span></button>
+          <button type="button" id="choice-steer" role="menuitem"><b>追加</b><span>追加到当前轮，不中断</span></button>
         </div>
       </form>
       <div id="ctx-pop" class="ctx-pop hidden" role="dialog" aria-label="上下文用量"></div>
@@ -644,12 +645,62 @@ function renderContextPopover(s: UiState) {
   });
 }
 
+// 右下角主按钮状态机：
+//   空闲            → 「发送」
+//   运行中 + 无输入 → 「取消」（中断当前轮）
+//   运行中 + 有输入 → 「提交」→ 弹出「中断 / 追加」选择
+let submitChoiceOpen = false;
+
+function isThreadBusy(s: UiState): boolean {
+  return s.threadState === 'running' || s.threadState === 'waiting_approval';
+}
+
+function renderSubmitChoice() {
+  $('submit-choice').classList.toggle('hidden', !submitChoiceOpen);
+}
+
+function closeSubmitChoice() {
+  if (!submitChoiceOpen) return;
+  submitChoiceOpen = false;
+  renderSubmitChoice();
+}
+
+function syncSendButton(s: UiState) {
+  const btn = $('send') as HTMLButtonElement;
+  const input = $('input') as HTMLTextAreaElement;
+  const busy = isThreadBusy(s);
+  const hasText = input.value.trim().length > 0;
+  if (!busy) {
+    btn.textContent = '发送';
+    btn.classList.remove('danger');
+    btn.title = '发送（Enter）';
+  } else if (hasText) {
+    btn.textContent = '提交';
+    btn.classList.remove('danger');
+    btn.title = '提交：选择 中断 / 追加';
+  } else {
+    btn.textContent = '取消';
+    btn.classList.add('danger');
+    btn.title = '取消当前轮';
+  }
+  if (!busy || !hasText) closeSubmitChoice();
+  renderSubmitChoice();
+}
+
+function waitThreadIdle(timeoutMs = 8000): Promise<boolean> {
+  return new Promise(resolve => {
+    const start = Date.now();
+    const tick = () => {
+      if (!isThreadBusy(client.state)) return resolve(true);
+      if (Date.now() - start > timeoutMs) return resolve(false);
+      setTimeout(tick, 60);
+    };
+    tick();
+  });
+}
+
 function renderComposer(s: UiState) {
-  const busy = s.threadState === 'running' || s.threadState === 'waiting_approval';
-  $('send').classList.toggle('hidden', busy);
-  $('btn-interrupt').classList.toggle('hidden', !busy);
-  $('btn-steer').classList.toggle('hidden', !busy || !s.activeTurnId);
-  $('btn-edit').classList.toggle('hidden', !busy || !s.activeTurnId);
+  syncSendButton(s);
 
   // worktree 分支
   $('chip-branch-text').textContent = s.activeThread?.branch || '—';
@@ -1115,9 +1166,21 @@ $('composer').addEventListener('submit', ev => {
   ev.preventDefault();
   const input = $('input') as HTMLTextAreaElement;
   const text = input.value.trim();
+  const s = client.state;
+  if (isThreadBusy(s)) {
+    // 运行中：输入为空 → 按钮是「取消」，中断当前轮；有输入 → 按钮是「提交」，弹 中断/追加 选择
+    if (!text) {
+      if (s.activeTurnId) void client.cancelTurn(s.activeTurnId);
+      return;
+    }
+    submitChoiceOpen = !submitChoiceOpen;
+    renderSubmitChoice();
+    return;
+  }
   if (!text) return;
   input.value = '';
   closeSkillMenu();
+  closeSubmitChoice();
   // 首次发送（daemon 重启后 thread.list 为空）必须先建 thread，
   // 否则 turn.start 带 thread_id=null 被拒，且 void 调用会吞掉错误 → 看似"没反应"。
   void (async () => {
@@ -1132,23 +1195,46 @@ $('composer').addEventListener('submit', ev => {
   })();
 });
 
-// 运行中：追加 / 修改 / 中断
-$('btn-steer').onclick = () => {
+// 运行中「提交」后的选择：「中断」当前轮再发送 / 「追加」到当前轮
+$('choice-interrupt').onclick = () => {
   const input = $('input') as HTMLTextAreaElement;
   const text = input.value.trim();
-  if (!text || !client.state.activeTurnId) return;
-  input.value = '';
-  void client.steerTurn(client.state.activeTurnId, text);
+  closeSubmitChoice();
+  if (!text) return;
+  void (async () => {
+    try {
+      const turnId = client.state.activeTurnId;
+      if (turnId) await client.cancelTurn(turnId);
+      // 等当前轮真正收尾（thread.state 离开 running/waiting_approval）再起新一轮，避免并发。
+      await waitThreadIdle(8000);
+      if (!client.state.activeThreadId) await client.createThread();
+      input.value = '';
+      closeSkillMenu();
+      await client.sendTurn(text);
+    } catch (e) {
+      toast('中断发送失败：' + String(e));
+      input.value = text;
+    }
+    renderComposer(client.state);
+  })();
 };
-$('btn-edit').onclick = () => {
+$('choice-steer').onclick = () => {
   const input = $('input') as HTMLTextAreaElement;
   const text = input.value.trim();
-  if (!text || !client.state.activeTurnId) return;
-  input.value = '';
-  void client.editTurn(client.state.activeTurnId, text);
-};
-$('btn-interrupt').onclick = () => {
-  if (client.state.activeTurnId) void client.cancelTurn(client.state.activeTurnId);
+  closeSubmitChoice();
+  const turnId = client.state.activeTurnId;
+  if (!text || !turnId) return;
+  void (async () => {
+    try {
+      await client.steerTurn(turnId, text);
+      input.value = '';
+      closeSkillMenu();
+      toast('已追加到当前轮');
+    } catch (e) {
+      toast('追加失败：' + String(e));
+    }
+    renderComposer(client.state);
+  })();
 };
 // 会话框下方工具条：模型 / 推理强度 / 权限走自定义下拉；点上下文打开用量弹层
 $('ctx-meter').onclick = ev => {
@@ -1249,7 +1335,7 @@ function pickSkill(name: string) {
   input.focus();
 }
 
-$('input').addEventListener('input', () => { skillActive = 0; updateSkillMenu(); });
+$('input').addEventListener('input', () => { skillActive = 0; updateSkillMenu(); syncSendButton(client.state); });
 $('input').addEventListener('click', updateSkillMenu);
 $('input').addEventListener('keydown', ev => {
   if (skillOpen) {
@@ -1280,6 +1366,9 @@ $('input').addEventListener('keydown', ev => {
   }
   if (ev.key === 'Enter' && !ev.shiftKey) {
     ev.preventDefault();
+    // 运行中空输入按 Enter 不应触发「取消」中断，只在有输入时才提交。
+    const text = ($('input') as HTMLTextAreaElement).value.trim();
+    if (!text && isThreadBusy(client.state)) return;
     ($('composer') as HTMLFormElement).requestSubmit();
   }
 });
@@ -1373,12 +1462,14 @@ document.addEventListener('click', ev => {
     ctxPopOpen = false;
     renderContextPopover(client.state);
   }
+  if (submitChoiceOpen && !t.closest('#submit-choice, #send')) closeSubmitChoice();
   if (needsComposer) renderComposer(client.state);
 });
 document.addEventListener('keydown', ev => {
   if (ev.key !== 'Escape') return;
   if (skillOpen) closeSkillMenu();
   if (newChatOpen) { newChatOpen = false; renderNewChatPop(); }
+  if (submitChoiceOpen) closeSubmitChoice();
   if (openDropdown || ctxPopOpen) {
     openDropdown = null;
     ctxPopOpen = false;

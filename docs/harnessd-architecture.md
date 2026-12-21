@@ -138,7 +138,9 @@ daemon 的生死由客户端租约决定，不设开机常驻。
 - [x] M4 后半（`audit.list` 接协议 + `internal/engine/assembly.go` 补全技能/MCP/记忆 + calls.jsonl 事实源闭环）
 - [x] config.set 补齐（`internal/daemon/config_store.go` 白名单补丁 + 校验 + 原子写 `data-dir/config.local.json`；ConfigView 补 reasoning/permission/auto_approve 字段）——修复设置页"保存改动"无反应
 - [x] M5 第一批（`turn.cancel` + `file.tree` 真实文件树 + `workspace.add/pin`）——解决 P2-3 债与空工作区树
-- [ ] M5 其余窄动词（`file.diff/action` / `background.*` / `turn.steer/edit` / `scope/grant.revoke`）
+- [~] M5 其余窄动词（`file.diff/action` / `background.*` / `turn.steer/edit` / `scope/grant.revoke`）
+  - [x] `turn.steer`（2026-12-21）：运行中追加指令不中断当前轮——`engine.RealRunner.Steer` 把 instruction 写入该 turn 的消息流（loop 下一步 `prepareMessages` 读到），daemon `turnSteer` 分发 + 按 user_message item 进时间线。单测 `TestM5TurnSteer`。前端「提交 → 中断/追加」选择即用它。
+  - [ ] `turn.edit`（修改当前轮指令并重新执行，未做）
 
 ### 骨架验证记录（2026-12-18）
 
