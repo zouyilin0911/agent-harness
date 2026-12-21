@@ -112,12 +112,29 @@ func TestM2TurnFlow(t *testing.T) {
 		}
 	}
 	want := []string{
-		"thread.state", "turn.started", "item/started",
+		"item/completed", "thread.state", "turn.started", "item/started",
 		"item/delta", "item/delta",
 		"item/completed", "thread.state", "turn.completed",
 	}
 	if !sliceEqual(notifMethods, want) {
 		t.Fatalf("notifications = %v, want %v", notifMethods, want)
+	}
+	// 首个通知 item/completed 必须是用户消息（发送后本人立即可见，不必等刷新回放）。
+	var firstNotif protocol.Frame
+	for _, f := range frames {
+		if f.Kind == protocol.KindNotification {
+			firstNotif = f
+			break
+		}
+	}
+	var firstParams struct {
+		Item engine.Item `json:"item"`
+	}
+	if err := json.Unmarshal(firstNotif.Notification.Params, &firstParams); err != nil {
+		t.Fatalf("unmarshal first notification: %v", err)
+	}
+	if firstParams.Item.Type != "user_message" || firstParams.Item.Payload["text"] != "hi" {
+		t.Fatalf("first item = %+v, want user_message text=hi", firstParams.Item)
 	}
 
 	last := frames[len(frames)-1]

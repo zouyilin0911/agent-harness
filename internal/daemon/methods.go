@@ -169,8 +169,12 @@ func (s *Server) turnStart(req *protocol.Request) protocol.Response {
 		return protocol.NewResult(req.ID, map[string]any{"turn_id": turnID, "duplicate": true})
 	}
 
-	// 用户消息先入时间线（供 history/重连回放）。
-	s.store.AppendItem(p.ThreadID, turnID, "user_message", "completed", map[string]any{"text": p.Input})
+	// 用户消息先入时间线（供 history/重连回放），并立即推给订阅者；
+	// 否则发送者本人要等刷新（event.subscribe 回放）才看得到自己刚发的消息。
+	userItem := s.store.AppendItem(p.ThreadID, turnID, "user_message", "completed", map[string]any{"text": p.Input})
+	s.notifyThread(p.ThreadID, "item/completed", map[string]any{
+		"thread_id": p.ThreadID, "turn_id": turnID, "item": userItem,
+	})
 
 	s.BeginTurn()
 	ctx, cancel := context.WithCancel(context.Background())
