@@ -197,13 +197,13 @@ button, textarea { font: inherit; }
 .cursor { font-size: 10px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
 .item-body { white-space: pre-wrap; word-break: break-word; line-height: 1.65;
   font-size: 13px; padding: 2px 0; }
-/* 用户消息：靠左的独立气泡（带强调色左边框），与助手回复等整宽纯文本块分开 */
+/* 用户消息：靠右的独立气泡（聊天式），与助手回复等左对齐的整宽纯文本块分开 */
 .item-user_message {
   max-width: 72%;
-  margin: 4px 0 22px 0;
+  margin: 4px 0 22px auto;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-left: 3px solid var(--accent);
+  border-right: 3px solid var(--accent);
   border-radius: 10px;
   padding: 8px 13px 9px;
 }
