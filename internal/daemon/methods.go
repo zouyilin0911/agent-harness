@@ -178,16 +178,24 @@ func (s *Server) turnStart(req *protocol.Request) protocol.Response {
 
 	s.BeginTurn()
 	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
 	// M5：注册 cancel，供 turn.cancel 主动中断（P2-3 债）。
 	s.mu.Lock()
 	s.turnCancels[turnID] = cancel
+	s.turnDone[turnID] = done
+	s.turnOwner[turnID] = p.ThreadID
 	s.mu.Unlock()
 	go func() {
+		// 最先注册、最后执行：等 thread.state / turn.completed 全部推完再放行 turn.edit，
+		// 避免旧轮收尾把新轮的 running 状态覆盖成 cancelled。
+		defer close(done)
 		defer cancel()
 		defer s.EndTurn()
 		defer func() {
 			s.mu.Lock()
 			delete(s.turnCancels, turnID)
+			delete(s.turnDone, turnID)
+			delete(s.turnOwner, turnID)
 			s.mu.Unlock()
 		}()
 		// 通知推发送进 goroutine：保证 turn.start 的 accepted 响应先于通知到达，
@@ -244,8 +252,12 @@ func (s *Server) turnCancel(req *protocol.Request) protocol.Response {
 		return protocol.NewError(req.ID, protocol.CodeInvalidRequest, "bad turn.cancel params", nil)
 	}
 	s.mu.Lock()
+	owner, belongs := s.turnOwner[p.TurnID]
 	cancel, ok := s.turnCancels[p.TurnID]
 	s.mu.Unlock()
+	if belongs && owner != p.ThreadID {
+		return protocol.NewError(req.ID, protocol.CodeInvalidRequest, "turn does not belong to thread", nil)
+	}
 	if !ok {
 		// turn 已结束或不存在：幂等返回，不报错（前端可能重复点中断）。
 		return protocol.NewResult(req.ID, map[string]any{"turn_id": p.TurnID, "cancelled": false})

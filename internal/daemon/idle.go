@@ -15,6 +15,7 @@ type IdleWatcher struct {
 	deadline  time.Time
 	onTimeout func()
 	timer     *time.Timer
+	held      bool
 	stopped   bool
 }
 
@@ -32,7 +33,7 @@ func NewIdleWatcher(timeout time.Duration, onTimeout func()) *IdleWatcher {
 func (w *IdleWatcher) Wake() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.stopped || w.timeout <= 0 {
+	if w.stopped || w.held || w.timeout <= 0 {
 		return
 	}
 	w.deadline = w.now().Add(w.timeout)
@@ -46,9 +47,31 @@ func (w *IdleWatcher) Wake() {
 // 与 Wake 分开是为了让调用方语义清晰：Sleep 只在确认 N=0 且 M=0 时调用。
 func (w *IdleWatcher) Sleep() { w.Wake() }
 
+// Hold 暂停空闲倒计时（系统 pin 存在时调用）：取消当前 timer 并清零 deadline。
+// 与 Stop 的区别是 Hold 可恢复，Stop 是永久终止。
+func (w *IdleWatcher) Hold() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
+		return
+	}
+	w.held = true
+	w.deadline = time.Time{}
+	if w.timer != nil {
+		w.timer.Stop()
+	}
+}
+
+// Unhold 解除暂停；调用方随后应调 Sleep() 或 Wake() 重新计时。
+func (w *IdleWatcher) Unhold() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.held = false
+}
+
 func (w *IdleWatcher) fire() {
 	w.mu.Lock()
-	if w.stopped {
+	if w.stopped || w.held {
 		w.mu.Unlock()
 		return
 	}

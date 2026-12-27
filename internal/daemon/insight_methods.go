@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/zouyilin0911/agent-harness/internal/insight"
@@ -62,9 +63,18 @@ func (s *Server) monitorSnapshot(req *protocol.Request) protocol.Response {
 			"uptime_s":    snap.UptimeS,
 			"data_dir":    snap.DataDir,
 			"total_calls": snap.TotalCalls,
+			"pins":        pinLabel(s.Pinned()),
 		},
 	}
 	return protocol.NewResult(req.ID, view)
+}
+
+// pinLabel 把系统级常驻理由格式化为 monitor.snapshot 的可读字符串。
+func pinLabel(pins []string) string {
+	if len(pins) == 0 {
+		return "none"
+	}
+	return strings.Join(pins, ",")
 }
 
 // auditList 对齐协议 audit.list（§5.4）。kind 过滤、limit 截断由 insight.AuditList 处理；

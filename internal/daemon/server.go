@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,6 +42,13 @@ type Server struct {
 
 	// turnCancels: turnID → cancel（M5 turn.cancel）。turn 结束或取消时清理。
 	turnCancels map[string]context.CancelFunc
+	// turnDone: turnID → 收尾完成信号（最后一条通知发出后才关闭），供 turn.edit 等待。
+	turnDone map[string]chan struct{}
+	// turnOwner: turnID → threadID（运行期），供 turn.cancel / turn.edit 校验归属，防跨 thread 中断。
+	turnOwner map[string]string
+	// pins: 系统级常驻理由（如 "automations"、"channel:feishu"），受 s.mu 保护。
+	// 任意 pin 存在时不因空闲退出，供定时任务与消息通道持有 daemon 生命周期。
+	pins map[string]bool
 	// workspaces: 全局工作区注册表（M5 workspace.add/pin），受 s.mu 保护。
 	workspaces []engine.Workspace
 }
@@ -58,6 +67,10 @@ type Config struct {
 	ConfigView *insight.ConfigView
 	// WorkDir 是 agent 工作目录（harnessd -dir），file.tree 据此解析相对路径。
 	WorkDir string
+	// SkillsDir 是已安装技能目录；为空时用 skills.DefaultHome()。
+	SkillsDir string
+	// ProjectSkillsDir 是项目级技能目录（相对 workDir 解析后注入），与 RealRunner 加载口径一致。
+	ProjectSkillsDir string
 }
 
 // insightSource 是 M4 数据页的只读事实源投影。
@@ -73,8 +86,12 @@ func NewServer(cfg Config, caps protocol.CapabilitySet, onClose func()) *Server 
 	if cfg.ServerName == "" {
 		cfg.ServerName = "harnessd"
 	}
+	callsPath := ""
+	if cfg.DataDir != "" {
+		callsPath = filepath.Join(cfg.DataDir, "logs", "calls.jsonl")
+	}
 	src := insightSource{
-		callsPath:  filepath.Join(cfg.DataDir, "logs", "calls.jsonl"),
+		callsPath:  callsPath,
 		backend:    cfg.Backend,
 		dataDir:    cfg.DataDir,
 		configView: cfg.ConfigView,
@@ -85,6 +102,9 @@ func NewServer(cfg Config, caps protocol.CapabilitySet, onClose func()) *Server 
 		subs:        make(map[string]map[string]Conn),
 		connOf:      make(map[string]Conn),
 		turnCancels: make(map[string]context.CancelFunc),
+		turnDone:    make(map[string]chan struct{}),
+		turnOwner:   make(map[string]string),
+		pins:        make(map[string]bool),
 		workspaces:  []engine.Workspace{{ID: "ws_main", Path: ".", Label: "workspace", Primary: true, Writable: true}},
 		insight:     src,
 		configStore: newConfigStore(cfg.DataDir, cfg.ConfigView),
@@ -120,6 +140,12 @@ func (s *Server) SetInsightSource(dataDir, backend string, view *insight.ConfigV
 	s.configStore = newConfigStore(dataDir, view)
 	_ = s.configStore.load()
 }
+
+// SetSkillsDir 注入已安装技能目录（供 skill.list 使用）。
+func (s *Server) SetSkillsDir(dir string) { s.cfg.SkillsDir = dir }
+
+// SetProjectSkillsDir 注入项目级技能目录（供 skill.list 使用，优先级高于安装级）。
+func (s *Server) SetProjectSkillsDir(dir string) { s.cfg.ProjectSkillsDir = dir }
 
 // Store 返回会话仓库（供 M4 / tests 注入初始数据）。
 func (s *Server) Store() *engine.SessionStore { return s.store }
@@ -236,13 +262,20 @@ func (s *Server) handleRequest(leaseID string, req *protocol.Request) protocol.R
 	case "workspace.pin":
 		return s.workspacePin(req)
 	case protocol.MethodBackgroundList:
+		// 尚无真实后台任务系统，保持空列表兼容旧客户端；能力位 background=false。
 		return protocol.NewResult(req.ID, []any{})
 	case protocol.MethodFileTree:
 		return s.fileTree(req)
+	case protocol.MethodFileRead:
+		return s.fileRead(req)
+	case protocol.MethodFileDiff:
+		return s.fileDiff(req)
+	case protocol.MethodFileAction:
+		return s.fileAction(req)
 	case "scope/grant.list":
 		return protocol.NewResult(req.ID, []any{})
 	case "skill.list":
-		return protocol.NewResult(req.ID, []any{})
+		return s.skillList(req)
 	case protocol.MethodConfigGet:
 		return s.configGet(req)
 	case protocol.MethodConfigSet:
@@ -263,6 +296,8 @@ func (s *Server) handleRequest(leaseID string, req *protocol.Request) protocol.R
 		return s.turnCancel(req)
 	case protocol.MethodTurnSteer:
 		return s.turnSteer(req)
+	case protocol.MethodTurnEdit:
+		return s.turnEdit(req)
 	case protocol.MethodApprovalResolve:
 		return s.approvalResolve(req)
 
@@ -272,15 +307,60 @@ func (s *Server) handleRequest(leaseID string, req *protocol.Request) protocol.R
 	}
 }
 
-func (s *Server) wake() { s.idle.Wake() }
+// wake / evaluateIdle 统一走 s.mu：pin 快照与 IdleWatcher.Hold/Unhold/Sleep/Wake
+// 必须在同一临界区完成，否则并发 Pin/Unpin 可能让 Hold 覆盖 Unhold，永久卡住空闲退出。
+func (s *Server) wake() { s.evaluateIdle() }
 
 func (s *Server) ObserveIdle() { s.evaluateIdle() }
 
+// Pin 注册一个系统级常驻理由（如 "automations"、"channel:feishu"）。
+// 重复 Pin 同一名称是幂等的；任意 pin 存在时 daemon 不因空闲退出。
+func (s *Server) Pin(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	s.mu.Lock()
+	s.pins[name] = true
+	s.evaluateIdleLocked()
+	s.mu.Unlock()
+}
+
+// Unpin 释放一个常驻理由；最后一个 pin 释放后重新进入空闲倒计时。
+func (s *Server) Unpin(name string) {
+	s.mu.Lock()
+	delete(s.pins, name)
+	s.evaluateIdleLocked()
+	s.mu.Unlock()
+}
+
+// Pinned 返回当前全部常驻理由（排序稳定，供 monitor.snapshot 与测试）。
+func (s *Server) Pinned() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.pins))
+	for name := range s.pins {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (s *Server) evaluateIdle() {
 	s.mu.Lock()
-	conns, turns := s.conns, s.activeTurns
-	s.mu.Unlock()
-	if conns == 0 && turns == 0 && s.leases.Active() == 0 {
+	defer s.mu.Unlock()
+	s.evaluateIdleLocked()
+}
+
+// evaluateIdleLocked 需持 s.mu 调用。
+func (s *Server) evaluateIdleLocked() {
+	if len(s.pins) > 0 {
+		// 系统 pin 存在时彻底暂停倒计时，而不是反复重置（否则仍会到点退出）。
+		s.idle.Hold()
+		return
+	}
+	s.idle.Unhold()
+	if s.conns == 0 && s.activeTurns == 0 && s.leases.Active() == 0 {
 		s.idle.Sleep()
 	} else {
 		s.idle.Wake()
@@ -292,8 +372,8 @@ func (s *Server) LeaseCount() int { return s.leases.Active() }
 func (s *Server) BeginTurn() {
 	s.mu.Lock()
 	s.activeTurns++
+	s.evaluateIdleLocked()
 	s.mu.Unlock()
-	s.wake()
 }
 
 func (s *Server) EndTurn() {
@@ -301,8 +381,8 @@ func (s *Server) EndTurn() {
 	if s.activeTurns > 0 {
 		s.activeTurns--
 	}
+	s.evaluateIdleLocked()
 	s.mu.Unlock()
-	s.evaluateIdle()
 }
 
 // notifyThread 向订阅某 thread 的所有连接推通知；无订阅者时丢弃（断线期间的事件靠 cursor 回放）。

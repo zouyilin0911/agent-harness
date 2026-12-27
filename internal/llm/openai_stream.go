@@ -2,6 +2,7 @@ package llm
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/zouyilin0911/agent-harness/internal/logx"
 	"github.com/zouyilin0911/agent-harness/internal/schema"
 )
 
@@ -60,13 +62,27 @@ func (p *OpenAI) ChatStream(ctx context.Context, req Request, onDelta func(strin
 		}
 	}
 
-	resp, err := p.Client.Do(httpReq)
+	client := p.Client
+	if client == nil {
+		client = &http.Client{Timeout: timeout}
+	}
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("llm: stream http failed: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		// 与同步路径一致：网关不认识服务端工具声明时 400，直接降级重试一次并永久关闭，
+		// 避免依赖上层 loop 回退同步 Chat 才恢复。
+		if resp.StatusCode == http.StatusBadRequest && len(req.ServerTools) > 0 &&
+			atomic.LoadInt32(&p.serverToolsOff) == 0 {
+			atomic.StoreInt32(&p.serverToolsOff, 1)
+			logx.Warnf(ctx, "llm: gateway rejected server tools in stream (400), retrying without them: %s", truncateBody(data))
+			retry := req
+			retry.ServerTools = nil
+			return p.ChatStream(ctx, retry, onDelta)
+		}
 		return nil, wrapStatusError(resp.StatusCode, truncateBody(data),
 			fmt.Sprintf("stream: server returned status %d", resp.StatusCode))
 	}
@@ -119,6 +135,8 @@ func (p *OpenAI) ChatStream(ctx context.Context, req Request, onDelta func(strin
 		for _, tc := range delta.ToolCalls {
 			acc.addToolCall(tc)
 		}
+		acc.serverToolCalls = appendRawArray(ctx, acc.serverToolCalls, delta.ServerToolCalls)
+		acc.annotations = appendRawArray(ctx, acc.annotations, delta.Annotations)
 		if chunk.Usage != nil {
 			acc.usage = chunk.Usage
 		}
@@ -145,6 +163,12 @@ type streamDelta struct {
 	Content          string           `json:"content"`
 	ReasoningContent string           `json:"reasoning_content"`
 	ToolCalls        []streamToolCall `json:"tool_calls"`
+
+	// 服务端联网工具（DeepSeek web_search / read_url）的上下文也必须逐片保留：
+	// 官方要求多轮把 server_tool_calls（含 signature）与 annotations 原样回传，
+	// 否则之前读过的网页正文与引用不再进入上下文。网关可能整数组给，也可能逐元素给。
+	ServerToolCalls json.RawMessage `json:"server_tool_calls,omitempty"`
+	Annotations     json.RawMessage `json:"annotations,omitempty"`
 }
 
 type streamToolCall struct {
@@ -159,14 +183,35 @@ type streamToolCall struct {
 
 // streamAccumulator 累积流式分片，最后拼成完整 Response（与同步 Chat 等价）。
 type streamAccumulator struct {
-	content   strings.Builder
-	reasoning strings.Builder
-	tools     map[int]*streamToolCall
-	usage     *openAIUsage
+	content         strings.Builder
+	reasoning       strings.Builder
+	tools           map[int]*streamToolCall
+	serverToolCalls []json.RawMessage
+	annotations     []json.RawMessage
+	usage           *openAIUsage
 }
 
 func newStreamAccumulator() *streamAccumulator {
 	return &streamAccumulator{tools: map[int]*streamToolCall{}}
+}
+
+// appendRawArray 把一个 SSE 分片里的服务端工具/引用字段累积为数组元素。
+// 网关可能一次给完整数组，也可能每个分片给一个元素，两种形态都兼容。
+func appendRawArray(ctx context.Context, dst []json.RawMessage, raw json.RawMessage) []json.RawMessage {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return dst
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(trimmed, &items); err == nil {
+		return append(dst, items...)
+	}
+	var single json.RawMessage
+	if err := json.Unmarshal(trimmed, &single); err == nil {
+		return append(dst, single)
+	}
+	logx.Warnf(ctx, "llm: drop invalid streamed server tool context: %s", truncateBody(trimmed))
+	return dst
 }
 
 func (a *streamAccumulator) addToolCall(tc streamToolCall) {
@@ -191,6 +236,20 @@ func (a *streamAccumulator) response() (*Response, error) {
 		Role:             schema.RoleAssistant,
 		Content:          a.content.String(),
 		ReasoningContent: a.reasoning.String(),
+	}
+	if len(a.serverToolCalls) > 0 {
+		b, err := json.Marshal(a.serverToolCalls)
+		if err != nil {
+			return nil, fmt.Errorf("llm: encode stream server_tool_calls failed: %w", err)
+		}
+		msg.ServerToolCalls = b
+	}
+	if len(a.annotations) > 0 {
+		b, err := json.Marshal(a.annotations)
+		if err != nil {
+			return nil, fmt.Errorf("llm: encode stream annotations failed: %w", err)
+		}
+		msg.Annotations = b
 	}
 	// 按 index 排序，保证工具调用顺序稳定。
 	for i := 0; i < len(a.tools); i++ {

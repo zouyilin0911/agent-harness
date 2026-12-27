@@ -92,6 +92,8 @@ S→C  {"jsonrpc":"2.0","method":"item/delta","params":{...}}                // 
 
 **幂等**：`client_message_id` 在 thread 内唯一，重复提交返回同一 `turn_id`，不重复执行。
 
+**实现状态（2026-12-24）**：`turn.edit` 落地为「中断旧轮 + 用 `edit:<old_turn_id>` 幂等键启动替代轮」，旧轮保留 cancelled 审计记录；`file.read` / `file.diff` / `file.action` / `skill.list` 已真实实现，能力位 `workspaces=true` / `files=true`；`background.list` 与 `scope/grant.list` 仍为兼容空列表占位（能力位 `background=false`，无真实后台任务系统，新客户端不要依赖）。
+
 ---
 
 ## 4. 通知

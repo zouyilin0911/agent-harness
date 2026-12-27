@@ -21,6 +21,7 @@ import (
 	"github.com/zouyilin0911/agent-harness/internal/insight"
 	"github.com/zouyilin0911/agent-harness/internal/llm"
 	"github.com/zouyilin0911/agent-harness/internal/protocol"
+	"github.com/zouyilin0911/agent-harness/internal/skills"
 )
 
 const version = "0.1.0"
@@ -34,6 +35,7 @@ type options struct {
 	fakeApprove bool
 	idleTimeout time.Duration
 	leaseTTL    time.Duration
+	pin         string
 }
 
 func parseFlags() options {
@@ -46,6 +48,7 @@ func parseFlags() options {
 	flag.BoolVar(&o.fakeApprove, "fake-approve", false, "offline demo script that triggers a remote approval (for M3 smoke)")
 	flag.DurationVar(&o.idleTimeout, "idle-timeout", 30*time.Minute, "idle exit wait when no leases/turns; 0 = never exit")
 	flag.DurationVar(&o.leaseTTL, "lease-ttl", 2*time.Minute, "client lease TTL; heartbeat renews")
+	flag.StringVar(&o.pin, "pin", "", "comma-separated system pins that keep daemon alive (e.g. automations,channel:feishu)")
 	flag.Parse()
 	return o
 }
@@ -75,11 +78,16 @@ func run() int {
 	}
 	defer lock.release()
 
-	// M4 能力集：会话闭环 + 远程审批 + 数据页（usage/monitor/audit）已实现；
-	// 文件/后台任务等 M5 仍为 false。
+	// 能力集：会话闭环 + 远程审批 + 数据页 + 工作区/文件查看与操作已实现；
+	// background 尚无真实后台任务系统，保持 false（协议层返回空列表兼容旧客户端）。
 	caps := protocol.CapabilitySet{
 		Threads: true, Turns: true, Events: true, Config: true, Approval: true,
-		Usage: true, Monitor: true, Audit: true,
+		Usage: true, Monitor: true, Audit: true, Workspaces: true, Files: true,
+	}
+	workDir, err := filepath.Abs(o.workDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve work-dir failed: %v\n", err)
+		return 1
 	}
 	var server *daemon.Server
 	shutdownCh := make(chan struct{}, 1)
@@ -88,7 +96,7 @@ func run() int {
 		LeaseTTL:    o.leaseTTL,
 		ServerName:  "harnessd",
 		Version:     version,
-		WorkDir:     o.workDir,
+		WorkDir:     workDir,
 	}, caps, func() {
 		select {
 		case shutdownCh <- struct{}{}:
@@ -106,15 +114,21 @@ func run() int {
 	// M4：把真实配置视图与事实源注入 daemon，供 config.get / usage.summary / monitor.snapshot 使用。
 	cfgView := insight.ConfigSnapshot(cfg)
 	server.SetInsightSource(dataDir, cfg.Sandbox.Backend, &cfgView)
+	skillsDir := strings.TrimSpace(cfg.Harness.SkillsHome)
+	if skillsDir == "" {
+		if home, herr := skills.DefaultHome(); herr == nil {
+			skillsDir = home
+		}
+	}
+	server.SetSkillsDir(skillsDir)
+	// 与 RealRunner（assembly.go）一致，同时暴露项目级技能目录。
+	if projectSkills := strings.TrimSpace(cfg.Harness.SkillsDir); projectSkills != "" {
+		server.SetProjectSkillsDir(filepath.Join(workDir, projectSkills))
+	}
 	apiKey, _ := cfg.ResolveAPIKeyWithFiles(config.DefaultEnvFiles()...)
 	provider, model, err := engine.BuildProvider(o.fake, cfg, apiKey)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "build provider failed: %v\n", err)
-		return 1
-	}
-	workDir, err := filepath.Abs(o.workDir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "resolve work-dir failed: %v\n", err)
 		return 1
 	}
 	if o.fakeApprove {
@@ -149,11 +163,16 @@ func run() int {
 	}
 	defer ln.Close()
 
-	// 空闲监视器初始进入"无连接"观察；首个连接会取消倒计时。
+	// 系统级常驻理由（定时任务 / 消息通道后续会自行 Pin/Unpin）。
+	for _, reason := range strings.Split(o.pin, ",") {
+		server.Pin(reason)
+	}
+
+	// 空闲监视器初始进入"无连接"观察；首个连接或系统 pin 会取消倒计时。
 	server.ObserveIdle()
 
-	fmt.Printf("harnessd %s listening on %s (ws path /ws, data-dir=%s idle=%s lease-ttl=%s)\n",
-		version, ln.Addr(), dataDir, o.idleTimeout, o.leaseTTL)
+	fmt.Printf("harnessd %s listening on %s (ws path /ws, data-dir=%s idle=%s lease-ttl=%s pins=%v)\n",
+		version, ln.Addr(), dataDir, o.idleTimeout, o.leaseTTL, server.Pinned())
 
 	// 信号：SIGINT/SIGTERM 优雅关闭。
 	sigCh := make(chan os.Signal, 1)

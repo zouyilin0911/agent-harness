@@ -138,9 +138,13 @@ daemon 的生死由客户端租约决定，不设开机常驻。
 - [x] M4 后半（`audit.list` 接协议 + `internal/engine/assembly.go` 补全技能/MCP/记忆 + calls.jsonl 事实源闭环）
 - [x] config.set 补齐（`internal/daemon/config_store.go` 白名单补丁 + 校验 + 原子写 `data-dir/config.local.json`；ConfigView 补 reasoning/permission/auto_approve 字段）——修复设置页"保存改动"无反应
 - [x] M5 第一批（`turn.cancel` + `file.tree` 真实文件树 + `workspace.add/pin`）——解决 P2-3 债与空工作区树
-- [~] M5 其余窄动词（`file.diff/action` / `background.*` / `turn.steer/edit` / `scope/grant.revoke`）
-  - [x] `turn.steer`（2026-12-21）：运行中追加指令不中断当前轮——`engine.RealRunner.Steer` 把 instruction 写入该 turn 的消息流（loop 下一步 `prepareMessages` 读到），daemon `turnSteer` 分发 + 按 user_message item 进时间线。单测 `TestM5TurnSteer`。前端「提交 → 中断/追加」选择即用它。
-  - [ ] `turn.edit`（修改当前轮指令并重新执行，未做）
+- [x] M5 窄动词收尾（2026-12-24）：`turn.steer/edit`、`file.read/diff/action`、`skill.list` 真实实现；
+  `background.list` / `scope/grant.list` 保持兼容空列表（能力位 `background=false`）。
+  - `turn.steer`（2026-12-21）：运行中追加指令不中断当前轮——`engine.RealRunner.Steer` 把 instruction 写入该 turn 的消息流（loop 下一步 `prepareMessages` 读到），daemon `turnSteer` 分发 + 按 user_message item 进时间线。单测 `TestM5TurnSteer`。前端「提交 → 中断/追加」选择即用它。
+  - `turn.edit`（2026-12-24）：取消旧 turn 并等其退出，再用 `edit:<old_turn_id>` 幂等键启动替代 turn；旧轮保留 cancelled 记录供审计。单测 `TestTurnEditCancelsAndReruns`。
+  - `file.read/diff/action`（2026-12-24）：`internal/daemon/file_actions.go` 经 `tools.Scopes` 校验；diff 用 `git diff`（未跟踪文件按新增行生成）；action 走 `policy.AssessFile` + `ApprovalBroker`，审批通过后才执行 delete/revert，并推 `file.tree.changed`。单测 `TestFileReadAndRejectsTraversal` / `TestFileDiffUntrackedFile` / `TestFileActionDeleteRequiresApproval`。
+- [x] daemon 系统 pin（2026-12-24）：`Server.Pin/Unpin/Pinned` + `IdleWatcher.Hold/Unhold`，任意 pin 存在时彻底暂停空闲倒计时；`-pin` flag 可启动常驻，定时任务/通道后续自行 Pin；`monitor.snapshot` 的 `system.pins` 可见。单测 `TestSystemPinPreventsIdleExit`。
+- [x] 流式服务端工具上下文（2026-12-24）：`openai_stream.go` 逐片累积 `server_tool_calls` / `annotations` 写入 `schema.Message`，多轮原样回传；流式 400 直接降级重试并置位 `serverToolsOff`。单测 `TestOpenAIChatStreamPreservesServerToolContext` / `TestOpenAIChatStreamServerTools400Fallback`。
 
 ### 骨架验证记录（2026-12-18）
 
