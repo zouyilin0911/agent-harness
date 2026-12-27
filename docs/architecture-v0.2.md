@@ -495,6 +495,8 @@ raw.githubusercontent.com 在本机被代理拦截，返回 404。
 - 接入走 **OTLP/HTTP**：`POST /api/public/otel`，Basic Auth（`pk-lf-*`:`sk-lf-*`），必须带 `x-langfuse-ingestion-version: 4`，**不支持 gRPC**。
 - Go 侧**不用社区 SDK**（两个都只有 45★），用官方 **OpenTelemetry Go SDK + OTLP HTTP exporter**，将来换 Tempo/Jaeger 不用改埋点。
 
+**代码接入状态（2026-12-27）**：`internal/telemetry` 已实现零依赖 OTLP/HTTP JSON 导出并挂到 CLI 与 daemon 的事件总线（默认关闭、fail-open、凭据脱敏、`langfuse.session.id` 挂到每个 span），`go vet/test ./...` 全绿，并用本地 OTLP 接收端实测 `-fake` run 产出完整调用树（7 spans：root → 3 generation → 3 tool）。**部署状态仍待 Docker 通道恢复后实测 Langfuse 服务端**。
+
 **部署状态（2026-11-22 实测，未完成）**：编排文件 `.env`/compose 已就绪，但**镜像拉取被网络卡住**：
 
 | 现象 | 结论 |

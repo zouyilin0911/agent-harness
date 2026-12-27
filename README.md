@@ -239,6 +239,7 @@ run 级错误、结束原因、是否发生压缩。容差写在 `cases/<name>/c
 | **stdout** | 最终回答、任务汇总、本地命令输出（`-skills-list` / `-approvals-list` 等） | 不可关；管道里只拿这些 |
 | **stderr** | ① 工具前后两行 trace；② `logx` 日志（默认 Info）；③ 交互确认提示与错误 | trace 用 `-quiet`；日志用 `2>/dev/null` |
 | **文件**（`-data-dir`，默认 `var/`） | `logs/app.log`（人读，100MB × 7 轮转）、`logs/app.jsonl`（结构化镜像）、`logs/calls.jsonl`（每步 llm / tool / approval）、`runs/<runID>/events.jsonl`（事实源）、`messages.jsonl`（消息流水，只追加）+ `messages.jsonl.folds`、`blobs/<sha256>.txt`（超大工具结果） | 日志文件总在写，不受 `-quiet` 影响 |
+| **Langfuse**（可选，默认关闭） | 把事件流投影成 OTLP 调用树：run → LLM generation → tool / approval，按 `session.id`（daemon 的 `thread_id`）筛选 | `telemetry.enabled` / `-langfuse` / `LANGFUSE_ENABLED` |
 
 几个容易踩的点：
 
@@ -249,6 +250,13 @@ run 级错误、结束原因、是否发生压缩。容差写在 `cases/<name>/c
 - **颜色只影响终端**：`app.log` / `calls.jsonl` 永远是纯文本；`NO_COLOR=1` 或重定向到管道时 stderr 自动去色，
   所以 `grep`/`awk` 处理 stderr 不需要先剥 ANSI。
 - **只想要工具那两行**：`NO_COLOR=1 ... 2>&1 >/dev/null | grep -E '^(→|←)'`。
+
+### Langfuse trace 导出（可选）
+
+`telemetry.enabled=true`（或 `-langfuse` / `LANGFUSE_ENABLED=1`）时，把同一套事件投影成 Langfuse 调用树：
+run → LLM `generation`（模型 / token / 缓存命中）→ `tool`（参数与结果预览）→ `approval` 事件。
+daemon 用 `thread_id` 作为 `langfuse.session.id`，CLI 用 `run_id`；凭据按正则脱敏，默认只传 ≤2048 字符预览。
+Langfuse 连不上只警告一次，不阻断 run；本地部署见 [deploy/langfuse/README.md](deploy/langfuse/README.md)。
 
 ---
 

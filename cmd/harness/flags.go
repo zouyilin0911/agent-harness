@@ -59,22 +59,24 @@ type options struct {
 	approvalsRevoke string
 
 	// 授权与 provider
-	autoApprove    bool
-	configPath     string
-	policyPath     string
-	sandboxBackend string
-	sandboxNetwork bool
-	sandboxImage   string
-	sandboxCPUs    int
-	sandboxMemory  int
-	sandboxMSB     string
-	sandboxKrunfw  string
-	record         bool
-	evalDir        string
-	evalUpdate     bool
-	envFile        string
-	modelOverride  string
-	webSearch      string
+	autoApprove      bool
+	configPath       string
+	policyPath       string
+	sandboxBackend   string
+	sandboxNetwork   bool
+	sandboxImage     string
+	sandboxCPUs      int
+	sandboxMemory    int
+	sandboxMSB       string
+	sandboxKrunfw    string
+	record           bool
+	evalDir          string
+	evalUpdate       bool
+	envFile          string
+	modelOverride    string
+	webSearch        string
+	langfuse         bool
+	langfuseEndpoint string
 
 	// 只读观测命令（对齐网页端数据页 / 设置页，不启动 LLM）
 	insightUsage      bool
@@ -151,6 +153,8 @@ func parseFlags() options {
 	flag.IntVar(&o.compactTokens, "compact-tokens", 0, "compact history once a request would exceed this many tokens (0 = config/default)")
 	flag.IntVar(&o.toolResultLen, "tool-result-chars", 0, "clip a single tool result before storing it (0 = config/default)")
 	flag.StringVar(&o.webSearch, "web-search", "", "server-side web search: deepseek|off (default from config)")
+	flag.BoolVar(&o.langfuse, "langfuse", false, "enable Langfuse OTLP/HTTP trace export (default off)")
+	flag.StringVar(&o.langfuseEndpoint, "langfuse-endpoint", "", "override Langfuse OTLP/HTTP endpoint")
 	// 只读观测：网页端用量 / 监控 / 审计 / 设置页的 CLI 对等实现。
 	flag.BoolVar(&o.insightUsage, "usage", false, "show token usage summary from calls.jsonl, then exit (like web usage page)")
 	flag.BoolVar(&o.insightMonitor, "monitor", false, "show monitor snapshot from call logs, then exit (like web monitor page)")

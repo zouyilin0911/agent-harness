@@ -142,3 +142,22 @@ func TestResolveAPIKeySourceConfig(t *testing.T) {
 		t.Fatalf("key = %q source = %q, want file-key/config", key, source)
 	}
 }
+
+func TestTelemetryDefaultsEnvAndMerge(t *testing.T) {
+	base := Default()
+	if base.Telemetry.Enabled || base.Telemetry.Endpoint != DefaultLangfuseEndpoint {
+		t.Fatalf("telemetry defaults = %+v", base.Telemetry)
+	}
+	t.Setenv("LANGFUSE_ENABLED", "1")
+	t.Setenv("LANGFUSE_SECRET_KEY", "sk-lf-test")
+	t.Setenv("LANGFUSE_ENDPOINT", "http://127.0.0.1:9999/v1/traces")
+	cfg := ApplyEnv(base)
+	if !cfg.Telemetry.Enabled || cfg.Telemetry.SecretKey != "sk-lf-test" ||
+		cfg.Telemetry.Endpoint != "http://127.0.0.1:9999/v1/traces" {
+		t.Fatalf("env override = %+v", cfg.Telemetry)
+	}
+	merged := Merge(Default(), Config{Telemetry: TelemetryConfig{Enabled: true, PublicKey: "pk-lf-x"}})
+	if !merged.Telemetry.Enabled || merged.Telemetry.PublicKey != "pk-lf-x" {
+		t.Fatalf("merge = %+v", merged.Telemetry)
+	}
+}

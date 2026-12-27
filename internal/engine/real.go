@@ -15,11 +15,13 @@ import (
 	"github.com/zouyilin0911/agent-harness/internal/config"
 	"github.com/zouyilin0911/agent-harness/internal/event"
 	"github.com/zouyilin0911/agent-harness/internal/llm"
+	"github.com/zouyilin0911/agent-harness/internal/logx"
 	"github.com/zouyilin0911/agent-harness/internal/loop"
 	"github.com/zouyilin0911/agent-harness/internal/memory"
 	"github.com/zouyilin0911/agent-harness/internal/policy"
 	"github.com/zouyilin0911/agent-harness/internal/sandbox"
 	"github.com/zouyilin0911/agent-harness/internal/schema"
+	"github.com/zouyilin0911/agent-harness/internal/telemetry"
 	"github.com/zouyilin0911/agent-harness/internal/tools"
 )
 
@@ -126,6 +128,12 @@ func (r *RealRunner) Run(ctx context.Context, req RunRequest, emit EmitFunc) (Ru
 	// M4 后半：挂 calls.jsonl 事实源 sink（数据页 usage/monitor/audit 依赖）。
 	if err := addCallLogSink(bus, r.dataDir, req.ThreadID); err != nil {
 		return RunResult{}, err
+	}
+	// 可选 Langfuse/OTLP 出口：daemon 用 threadID 作为 session，导出失败只警告。
+	if sink, err := telemetry.NewLangfuseSink(r.cfg.Telemetry, req.TurnID, req.ThreadID); err != nil {
+		logx.Warnf(context.Background(), "telemetry: init langfuse sink failed (continuing): %v", err)
+	} else if sink != nil {
+		bus.AddSink(sink)
 	}
 	// 每轮 messages.jsonl（与 CLI 同约定），替代旧的进程内 MemStore。
 	store, err := memory.NewRunJSONLStore(r.dataDir, req.TurnID)

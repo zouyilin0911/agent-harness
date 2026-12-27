@@ -16,15 +16,32 @@ const (
 	DefaultModel = "deepseek-v4.1-flash"
 	// DefaultAPIKeyEnv 是内置的 API key 环境变量名。
 	DefaultAPIKeyEnv = "TOKEN_HUB_APIKEY"
+	// DefaultLangfuseEndpoint 是 deploy/langfuse 默认映射的 OTLP/HTTP 端点。
+	DefaultLangfuseEndpoint = "http://127.0.0.1:3100/api/public/otel/v1/traces"
 )
 
 // Config 是完整配置。
 type Config struct {
-	LLM     LLMConfig     `json:"llm"`
-	Harness HarnessConfig `json:"harness"`
-	Sandbox SandboxConfig `json:"sandbox"`
+	LLM       LLMConfig       `json:"llm"`
+	Harness   HarnessConfig   `json:"harness"`
+	Sandbox   SandboxConfig   `json:"sandbox"`
+	Telemetry TelemetryConfig `json:"telemetry"`
 
 	keySource string
+}
+
+// TelemetryConfig 是可选的 Langfuse / OTLP 导出配置。
+// 默认关闭；凭据绝不写进日志或 ConfigView（与 LLM api_key 同纪律）。
+type TelemetryConfig struct {
+	Enabled         bool   `json:"enabled"`
+	Endpoint        string `json:"endpoint"`
+	PublicKey       string `json:"public_key"`
+	SecretKey       string `json:"secret_key"`
+	ProjectID       string `json:"project_id"`
+	SessionID       string `json:"session_id"`
+	FlushIntervalMS int    `json:"flush_interval_ms"`
+	MaxContentChars int    `json:"max_content_chars"`
+	ServiceName     string `json:"service_name"`
 }
 
 // SandboxConfig 选择命令执行后端。
@@ -160,6 +177,13 @@ func Default() Config {
 			MCPDir:            ".mcp",
 		},
 		Sandbox: SandboxConfig{Backend: "local"},
+		Telemetry: TelemetryConfig{
+			Enabled:         false,
+			Endpoint:        DefaultLangfuseEndpoint,
+			FlushIntervalMS: 2000,
+			MaxContentChars: 2048,
+			ServiceName:     "agent-harness",
+		},
 	}
 }
 
@@ -212,6 +236,29 @@ func ApplyEnv(cfg Config) Config {
 	if value := strings.TrimSpace(os.Getenv("LLM_API_KEY")); value != "" {
 		out.LLM.APIKey = value
 		out.keySource = "env"
+	}
+	if value := strings.TrimSpace(os.Getenv("LANGFUSE_ENABLED")); value != "" {
+		switch strings.ToLower(value) {
+		case "1", "true", "yes", "on":
+			out.Telemetry.Enabled = true
+		case "0", "false", "no", "off":
+			out.Telemetry.Enabled = false
+		}
+	}
+	if value := strings.TrimSpace(os.Getenv("LANGFUSE_ENDPOINT")); value != "" {
+		out.Telemetry.Endpoint = value
+	}
+	if value := strings.TrimSpace(os.Getenv("LANGFUSE_PUBLIC_KEY")); value != "" {
+		out.Telemetry.PublicKey = value
+	}
+	if value := strings.TrimSpace(os.Getenv("LANGFUSE_SECRET_KEY")); value != "" {
+		out.Telemetry.SecretKey = value
+	}
+	if value := strings.TrimSpace(os.Getenv("LANGFUSE_PROJECT_ID")); value != "" {
+		out.Telemetry.ProjectID = value
+	}
+	if value := strings.TrimSpace(os.Getenv("LANGFUSE_SESSION_ID")); value != "" {
+		out.Telemetry.SessionID = value
 	}
 	return out
 }
@@ -314,6 +361,33 @@ func Merge(base, override Config) Config {
 	}
 	if override.Sandbox.RuntimeLibkrunfwPath != "" {
 		out.Sandbox.RuntimeLibkrunfwPath = override.Sandbox.RuntimeLibkrunfwPath
+	}
+	if override.Telemetry.Enabled {
+		out.Telemetry.Enabled = true
+	}
+	if override.Telemetry.Endpoint != "" {
+		out.Telemetry.Endpoint = override.Telemetry.Endpoint
+	}
+	if override.Telemetry.PublicKey != "" {
+		out.Telemetry.PublicKey = override.Telemetry.PublicKey
+	}
+	if override.Telemetry.SecretKey != "" {
+		out.Telemetry.SecretKey = override.Telemetry.SecretKey
+	}
+	if override.Telemetry.ProjectID != "" {
+		out.Telemetry.ProjectID = override.Telemetry.ProjectID
+	}
+	if override.Telemetry.SessionID != "" {
+		out.Telemetry.SessionID = override.Telemetry.SessionID
+	}
+	if override.Telemetry.FlushIntervalMS != 0 {
+		out.Telemetry.FlushIntervalMS = override.Telemetry.FlushIntervalMS
+	}
+	if override.Telemetry.MaxContentChars != 0 {
+		out.Telemetry.MaxContentChars = override.Telemetry.MaxContentChars
+	}
+	if override.Telemetry.ServiceName != "" {
+		out.Telemetry.ServiceName = override.Telemetry.ServiceName
 	}
 	if override.keySource != "" {
 		out.keySource = override.keySource

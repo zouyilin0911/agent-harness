@@ -53,5 +53,16 @@
     "memory_mib": 512,
     "guest_workdir": "/workspace",
     "install_runtime": false
+  },
+  "telemetry": {
+    "enabled": false,
+    "endpoint": "http://127.0.0.1:3100/api/public/otel/v1/traces",
+    "public_key": "pk-lf-local-dev",
+    "secret_key": "",
+    "project_id": "",
+    "session_id": "",
+    "flush_interval_ms": 2000,
+    "max_content_chars": 2048,
+    "service_name": "agent-harness"
   }
 }

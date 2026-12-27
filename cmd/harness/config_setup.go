@@ -86,6 +86,12 @@ func loadConfig(o options, explicit map[string]bool) (config.Config, error) {
 	if explicit["sandbox-network"] {
 		merged.Sandbox.Network = o.sandboxNetwork
 	}
+	if explicit["langfuse"] {
+		merged.Telemetry.Enabled = o.langfuse
+	}
+	if explicit["langfuse-endpoint"] {
+		merged.Telemetry.Endpoint = o.langfuseEndpoint
+	}
 
 	// 只改窗口时，压缩水位按同一比例（默认 80%）跟随：
 	// 否则 `-context-limit 800000` 会沿用配置里的 96K 水位，压得过勤、每次都在重写历史。

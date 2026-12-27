@@ -48,6 +48,46 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST \
   http://localhost:3100/api/public/otel/v1/traces -d '{}'
 ```
 
+## 接入 Harness（已实现）
+
+Go 侧集成在 `internal/telemetry`（零第三方依赖，直接发 OTLP/HTTP JSON），CLI 与 daemon 共用；
+**默认关闭**，导出失败只警告一次，绝不影响 agent 主流程。
+
+配置 `config.local.json`（或用环境变量 `LANGFUSE_ENABLED` / `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_ENDPOINT`）：
+
+```json
+{
+  "telemetry": {
+    "enabled": true,
+    "endpoint": "http://127.0.0.1:3100/api/public/otel/v1/traces",
+    "public_key": "pk-lf-local-dev",
+    "secret_key": "sk-lf-local-dev"
+  }
+}
+```
+
+CLI 快速开关：
+
+```bash
+LANGFUSE_PUBLIC_KEY=pk-lf-local-dev LANGFUSE_SECRET_KEY=sk-lf-local-dev \
+  go run ./cmd/harness -fake -langfuse -task "list files and finish"
+```
+
+span 树与会话映射：
+
+| Harness 事件 | Langfuse observation | 父子关系 |
+| --- | --- | --- |
+| `run.started` / `run.finished` | root `span`（任务摘要 / 完成摘要 / token） | 根 |
+| `llm.request` + `llm.response` | `generation`（model / usage / 缓存命中） | root 的子节点 |
+| `tool.call` + `tool.result` | `tool`（参数与结果预览、错误标记） | 同 step 的 generation 子节点 |
+| `approval.decision` | `event`（审批来源、allow/deny） | 对应 tool 子节点 |
+| `memory.compacted` / `run.error` | `event` / root 错误状态 | root 子节点 |
+
+- `langfuse.session.id` 挂在**每个 span** 上：daemon 用 `thread_id`，CLI 用 `run_id`（也可用 `telemetry.session_id` 覆盖）。
+- 默认只上传脱敏后 ≤2048 字符的参数/结果/摘要预览；`sk-*` / `Bearer` / `api_key` 等凭据会被替换成 `[redacted]`；`max_content_chars` 设负数可完全不传内容。
+- 发送头固定带 `x-langfuse-ingestion-version: 4`，认证用 Basic（`public_key:secret_key`），若只给 `secret_key` 则走 Bearer + `langfuse-project-id`。
+- 事实源仍是 `calls.jsonl` / `events.jsonl`，Langfuse 只是可视化投影，不参与执行链路。
+
 ## 数据落在哪
 
 全部在 docker volume 里（`langfuse_postgres_data`、`langfuse_clickhouse_data`、`langfuse_minio_data`、`langfuse_redis_data`），**不进仓库**。
