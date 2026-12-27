@@ -1,8 +1,70 @@
 # TODO / 待办清单
 
-> 最后更新 2026-12-20。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项（另有「P1 缓存治理」一节
+> 最后更新 2026-12-24。P0 是"阻塞使用"或"高价值"，P1 是 A 档剩余项（另有「P1 缓存治理」一节
 > 记录缓存命中率的剩余步骤），P2 是代码审查 backlog。
 > 状态：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成。
+
+## P0（web search 差分，2026-12-22）
+
+> 差分与设计详见 [web-search-gap.md](web-search-gap.md)。
+
+- [x] **流式路径补回服务端工具上下文（2026-12-24）**：`streamDelta` 解析并累积
+  `server_tool_calls` / `annotations`，`response()` 写入 `schema.Message` 供下一轮原样回传；
+  流式 400 直接降级重试并置位 `serverToolsOff`。单测 `TestOpenAIChatStreamPreservesServerToolContext`
+  / `TestOpenAIChatStreamServerTools400Fallback`。
+- [ ] **daemon 接入 web search**：`assembly.go` 目前 serverTools 恒为空、prompt 写死"No web search"，
+  把 `llm.DeepSeekWebSearch()` 按配置注入 RealRunner/loop，Web 对话与 CLI 同口径。
+- [ ] **config.set web_search 运行时生效**：现在只改脱敏视图与 `config.local.json`，provider/prompt
+  在 daemon 启动时构造完不再变；改为每次 Chat 前按当前配置视图构造 ServerTools（或 provider 热更新）。
+- [ ] **显式 `web_search` / `web_fetch` 工具 + 兜底 provider**：默认仍走免费的服务端工具；网关不支持时
+  用可配置 provider（DuckDuckGo 免 key / SearXNG 自托管）完成搜索；fetch 带 SSRF 校验/超时/截断。
+  支持 `count/country/language/freshness/domain_filter` 参数与工具授权链。
+- [ ] **结果缓存**：按 provider + query + filters 做 15 分钟 TTL 缓存，落 `data-dir/web/cache/`，
+  命中写 `calls.jsonl`。
+- [ ] **引用可见**：`annotations` 解析成 citations → item payload → 前端来源链接；审计记录
+  query / provider / 结果数 / 缓存命中。
+- [ ] **P1**：provider 自动检测与回退（Brave/Tavily/Perplexity/Exa…）、`signature` 外置 blob、
+  `-web-test` 诊断命令、`x_search`、Browser 兜底。（流式 400 直接重试已于 2026-12-24 完成）
+
+## P0（功能差分：定时任务 + 消息通道，2026-12-21）
+
+> 差分与设计详见 [feature-gap-vs-openclaw.md](feature-gap-vs-openclaw.md)。
+
+**地基**
+- [x] **daemon 生命周期 pin（2026-12-24）**：`Server.Pin/Unpin/Pinned` + `IdleWatcher.Hold/Unhold`，
+  任意 pin 存在时彻底暂停空闲倒计时；`-pin` flag 可启动常驻；`monitor.snapshot` 的 `system.pins` 可见。
+  单测 `TestSystemPinPreventsIdleExit`。
+- [x] **协议存根清理（2026-12-24）**：`turn.edit`、`file.read/diff/action`、`skill.list` 真实实现；
+  `background.list` / `scope/grant.list` 保持兼容空列表并在协议文档标注；能力位打开
+  `workspaces/files`（`background` 无真实系统仍为 false）。单测见 `stub_cleanup_test.go`。
+
+**定时任务（Automations，对标 OpenClaw `src/cron/`）**
+- [ ] 任务模型 + 追加式存储（`data-dir/automations/jobs.jsonl`、`runs.jsonl`，revision CAS）
+- [ ] 调度器（`harnessd` 内 ticker，`at` / `every` / `cron` + 时区，`(job_id, slot)` 去重）
+- [ ] 负载：`agent_turn`（隔离会话 `cron:<jobId>`）与 `command`（沙箱执行、超时、输出截断）
+- [ ] 无人值守审批契约（默认 fail-closed，低风险可逆按自动档）
+- [ ] 可靠性：错过的运行策略、失败退避、连续失败告警、运行历史
+- [ ] 投递：渠道 / webhook / 静默（依赖消息通道）
+- [ ] 协议 `automation.*` + CLI `harness automations add|list|show|edit|enable|disable|run|runs|remove`
+- [ ] `cron` 工具（模型创建提醒，需审批）+ 审计/监控页接入
+
+**消息模块（Channels，对标 OpenClaw `src/channels/` + Feishu 插件）**
+- [ ] `internal/channel` 抽象（入站归一化、出站、路由绑定、去重、健康状态）
+- [ ] 飞书适配器：App ID/Secret 鉴权 + 长连接事件订阅（`im.message.receive_v1`）+ 文本收发
+- [ ] 会话路由：`sessionKey` → thread 绑定（chat / thread / DM），群聊共享或按人隔离
+- [ ] 访问控制：DM pairing/白名单、群白名单、@ 触发、忽略机器人消息
+- [ ] 入站可靠性：按 `event_id`/`message_id` 去重、3 秒 ack、异步处理、重启恢复
+- [ ] 回复投递：回复原消息/话题、长文本分片、流式卡片更新（节流）、失败降级
+- [ ] 审批桥接：`server.request/approval` → 聊天审批（卡片或 `y/s/a`）→ `approval.resolve`
+- [ ] 媒体收发（图片/文件入 blob、出站上传）+ 控制命令（`/status /model /reset /followup`）
+- [ ] 协议 `channel.*` / CLI `harness channels` / `monitor.snapshot` 通道状态
+- [ ] 第二通道 Telegram（验证通道抽象）
+
+**P1 通用补齐**
+- [ ] HTTP Webhook 入口（`POST /hooks/wake`、`POST /hooks/agent` + token 鉴权）
+- [ ] Heartbeat（用内置周期 automation 实现）
+- [ ] 真实后台任务（作业注册表、输出流、cancel、`background.*` 事件）
+- [ ] daemon 装配差集：`spawn_agent`、microVM/jail、`policy.json`、服务端 web_search
 
 ## P0（网页端体验反馈，2026-12-20）
 
